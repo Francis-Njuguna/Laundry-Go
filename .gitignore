@@ -1,0 +1,11 @@
+node_modules/
+dist/
+build/
+.env
+*.env.local
+.DS_Store
+*.log
+.yarn/cache
+.yarn/unplugged
+.yarn/build-state.yml
+.yarn/install-state.gz

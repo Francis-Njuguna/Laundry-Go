@@ -1,0 +1,21 @@
+{
+  "name": "laundrygo",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*",
+    "backend"
+  ],
+  "scripts": {
+    "dev:backend": "yarn workspace backend dev",
+    "dev:customer": "yarn workspace customer-app dev",
+    "dev:owner": "yarn workspace owner-dashboard dev",
+    "dev:rider": "yarn workspace rider-app dev",
+    "seed": "yarn workspace backend seed",
+    "build:all": "yarn workspaces run build"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.5"
+  }
+}

@@ -1,0 +1,31 @@
+import dotenv from "dotenv";
+import path from "path";
+
+// Load .env from project root
+dotenv.config({ path: path.resolve(__dirname, "../../../.env") });
+
+function required(key: string): string {
+  const val = process.env[key];
+  if (!val) throw new Error(`Missing required env var: ${key}`);
+  return val;
+}
+
+function optional(key: string, fallback = ""): string {
+  return process.env[key] ?? fallback;
+}
+
+export const env = {
+  NODE_ENV:       optional("NODE_ENV", "development"),
+  PORT:           parseInt(optional("PORT", "4000"), 10),
+  MONGODB_URI:    required("MONGODB_URI"),
+  REDIS_URL:      optional("REDIS_URL", "redis://localhost:6379"),
+  JWT_SECRET:     required("JWT_SECRET"),
+  JWT_EXPIRES_IN: optional("JWT_EXPIRES_IN", "7d"),
+
+  CUSTOMER_APP_URL:   optional("CUSTOMER_APP_URL", "http://localhost:5173"),
+  OWNER_DASHBOARD_URL: optional("OWNER_DASHBOARD_URL", "http://localhost:5174"),
+  RIDER_APP_URL:      optional("RIDER_APP_URL", "http://localhost:5175"),
+
+  GOOGLE_MAPS_API_KEY: optional("GOOGLE_MAPS_API_KEY"),
+  STRIPE_SECRET_KEY:   optional("STRIPE_SECRET_KEY"),
+};
