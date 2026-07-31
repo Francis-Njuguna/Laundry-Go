@@ -12,6 +12,9 @@ import {
 
 let io: Server<ClientToServerEvents, ServerToClientEvents>;
 
+/** Redis key holding the order a rider is currently working, keyed by their *user* id */
+const activeOrderKey = (riderUserId: string) => `rider:activeOrder:${riderUserId}`;
+
 export function initSocket(httpServer: HttpServer): Server {
   io = new Server(httpServer, {
     cors: {
@@ -70,8 +73,7 @@ export function initSocket(httpServer: HttpServer): Server {
         );
 
         // 3. Broadcast to everyone watching this rider's active order
-        const activeOrderKey = `rider:activeOrder:${user.userId}`;
-        const orderId = await redis.get(activeOrderKey);
+        const orderId = await redis.get(activeOrderKey(user.userId));
         if (orderId) {
           io.to(`order:${orderId}`).emit("rider:locationUpdated", {
             riderId: user.userId,
@@ -91,6 +93,27 @@ export function initSocket(httpServer: HttpServer): Server {
   return io;
 }
 
+/**
+ * Marks the order a rider is actively working on. The rider's GPS stream is only
+ * broadcast to the order room while this key is set, so assignment MUST set it.
+ */
+export async function setRiderActiveOrder(riderUserId: string, orderId: string): Promise<void> {
+  try {
+    await redis.set(activeOrderKey(riderUserId), orderId);
+  } catch (err) {
+    console.error("failed to set rider active order", err);
+  }
+}
+
+/** Clears the active-order marker once a job is finished or handed back. */
+export async function clearRiderActiveOrder(riderUserId: string): Promise<void> {
+  try {
+    await redis.del(activeOrderKey(riderUserId));
+  } catch (err) {
+    console.error("failed to clear rider active order", err);
+  }
+}
+
 /** Exported helper — call this from REST route handlers to push status changes */
 export function emitOrderStatusUpdate(
   orderId: string,
@@ -100,12 +123,22 @@ export function emitOrderStatusUpdate(
   if (!io) return;
   // Notify everyone watching this specific order
   io.to(`order:${orderId}`).emit("order:statusUpdated", { orderId, status: status as any });
+  // ...and the shop's dashboard, so its queue re-renders without a refetch
+  if (shopId) {
+    io.to(`shop:${shopId}`).emit("order:statusUpdated", { orderId, status: status as any });
+  }
 }
 
 /** Notify shop owner room of a new incoming order */
 export function emitNewOrderToShop(shopId: string, order: any): void {
   if (!io) return;
   io.to(`shop:${shopId}`).emit("order:newRequest", { order });
+}
+
+/** Notify an order room that a rider has been assigned */
+export function emitRiderAssigned(orderId: string, riderId: string): void {
+  if (!io) return;
+  io.to(`order:${orderId}`).emit("order:riderAssigned", { orderId, riderId });
 }
 
 export { io };

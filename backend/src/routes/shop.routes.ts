@@ -1,7 +1,9 @@
 import { Router, Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { Shop } from "../models/Shop";
+import { Order } from "../models/Order";
 import { authenticate, authorize } from "../middleware/auth";
+import { OrderStatus } from "@laundrygo/shared";
 
 const router = Router();
 
@@ -32,6 +34,22 @@ router.get("/", async (req: Request, res: Response, next: NextFunction) => {
   }
 });
 
+// ─── GET /api/shops/mine — owner's own shops ─────────────────────────────────
+// Declared before /:id so "mine" is not parsed as an ObjectId.
+router.get(
+  "/mine",
+  authenticate,
+  authorize("owner"),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const shops = await Shop.find({ ownerId: req.user!.userId }).sort({ createdAt: 1 });
+      res.json({ success: true, data: shops });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 // ─── GET /api/shops/:id — public ─────────────────────────────────────────────
 router.get("/:id", async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -45,6 +63,87 @@ router.get("/:id", async (req: Request, res: Response, next: NextFunction) => {
     next(err);
   }
 });
+
+// ─── GET /api/shops/:id/analytics — owner dashboard metrics ──────────────────
+router.get(
+  "/:id/analytics",
+  authenticate,
+  authorize("owner", "admin"),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const shop = await Shop.findById(req.params.id);
+      if (!shop) {
+        res.status(404).json({ success: false, message: "Shop not found" });
+        return;
+      }
+      if (req.user!.role === "owner" && shop.ownerId.toString() !== req.user!.userId) {
+        res.status(403).json({ success: false, message: "Not your shop" });
+        return;
+      }
+
+      const orders = await Order.find({ shopId: shop._id }).select(
+        "status price items createdAt paymentStatus"
+      );
+
+      const delivered = orders.filter((o) => o.status === OrderStatus.DELIVERED);
+      const active = orders.filter(
+        (o) =>
+          o.status !== OrderStatus.DELIVERED &&
+          o.status !== OrderStatus.CANCELLED &&
+          o.status !== OrderStatus.REJECTED
+      );
+
+      const totalEarnings = delivered.reduce((sum, o) => sum + (o.price ?? 0), 0);
+      const collected = delivered
+        .filter((o) => o.paymentStatus === "paid")
+        .reduce((sum, o) => sum + (o.price ?? 0), 0);
+
+      // Busy hours: order volume bucketed by hour of day (0-23).
+      const ordersByHour = Array.from({ length: 24 }, (_, hour) => ({ hour, count: 0 }));
+      orders.forEach((o: any) => {
+        const h = new Date(o.createdAt).getHours();
+        ordersByHour[h].count += 1;
+      });
+
+      // Popular services: aggregate item quantities across all orders.
+      const serviceTotals = new Map<string, { qty: number; orders: number }>();
+      orders.forEach((o) => {
+        o.items.forEach((item) => {
+          const key = item.type.toLowerCase();
+          const prev = serviceTotals.get(key) ?? { qty: 0, orders: 0 };
+          serviceTotals.set(key, { qty: prev.qty + item.qty, orders: prev.orders + 1 });
+        });
+      });
+      const popularServices = [...serviceTotals.entries()]
+        .map(([name, v]) => ({ name, qty: v.qty, orders: v.orders }))
+        .sort((a, b) => b.qty - a.qty);
+
+      const statusCounts = orders.reduce<Record<string, number>>((acc, o) => {
+        acc[o.status] = (acc[o.status] ?? 0) + 1;
+        return acc;
+      }, {});
+
+      res.json({
+        success: true,
+        data: {
+          totalOrders: orders.length,
+          deliveredOrders: delivered.length,
+          activeOrders: active.length,
+          totalEarnings,
+          collectedEarnings: collected,
+          avgOrderValue: delivered.length ? Math.round(totalEarnings / delivered.length) : 0,
+          rating: shop.rating,
+          totalReviews: shop.totalReviews,
+          ordersByHour,
+          popularServices,
+          statusCounts,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 const CreateShopSchema = z.object({
   name:    z.string().min(2),

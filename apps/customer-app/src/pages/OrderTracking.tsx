@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { useParams, Link } from "react-router-dom";
 import api from "../api/axios";
 import { io } from "socket.io-client";
-import { Card, CardHeader, CardTitle, Spinner, Badge, Button, Input } from "@laundrygo/ui";
+import { Card, CardHeader, CardTitle, Spinner, Badge, Button, Input, LiveTrackingMap } from "@laundrygo/ui";
 import { OrderStatus, ORDER_STATUS_LABELS } from "@laundrygo/shared";
 
 export default function OrderTracking() {
@@ -10,17 +10,11 @@ export default function OrderTracking() {
   const [order, setOrder] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  /** [lng, lat] — GeoJSON order, matching what the API and LiveTrackingMap use. */
   const [riderLocation, setRiderLocation] = useState<[number, number] | null>(null);
 
   // Sockets
   const socketRef = useRef<any>(null);
-
-  // Map Refs
-  const mapContainerRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<any>(null);
-  const riderMarkerRef = useRef<any>(null);
-  const shopMarkerRef = useRef<any>(null);
-  const customerMarkerRef = useRef<any>(null);
 
   // Review Modal State
   const [showReview, setShowReview] = useState(false);
@@ -37,8 +31,7 @@ export default function OrderTracking() {
           setOrder(res.data.data);
           const o = res.data.data;
           if (o.riderId?.currentLocation?.coordinates) {
-            const [lng, lat] = o.riderId.currentLocation.coordinates;
-            setRiderLocation([lat, lng]);
+            setRiderLocation(o.riderId.currentLocation.coordinates);
           }
         }
       } catch (err: any) {
@@ -74,8 +67,7 @@ export default function OrderTracking() {
     });
 
     socketRef.current.on("rider:locationUpdated", (payload: { riderId: string; location: any }) => {
-      const [lng, lat] = payload.location.coordinates;
-      setRiderLocation([lat, lng]);
+      setRiderLocation(payload.location.coordinates);
     });
 
     return () => {
@@ -85,67 +77,6 @@ export default function OrderTracking() {
       }
     };
   }, [id]);
-
-  // Leaflet Map Initialization and Marker Updates
-  useEffect(() => {
-    if (loading || error || !order || !mapContainerRef.current) return;
-    const L = (window as any).L;
-    if (!L) return;
-
-    const [shopLng, shopLat] = order.shopId.location.coordinates;
-    const [custLng, custLat] = order.pickup.location.coordinates;
-
-    // Initialize Map once
-    if (!mapRef.current) {
-      mapRef.current = L.map(mapContainerRef.current).setView([shopLat, shopLng], 14);
-      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        attribution: '&copy; <a href="https://openstreetmap.org">OpenStreetMap</a> contributors',
-      }).addTo(mapRef.current);
-
-      // Create Custom Icons
-      const shopIcon = L.divIcon({
-        html: `<div class="bg-brand-600 text-white p-2 rounded-full border-2 border-white shadow-lg"><svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" /></svg></div>`,
-        className: "",
-        iconSize: [32, 32],
-        iconAnchor: [16, 16],
-      });
-
-      const custIcon = L.divIcon({
-        html: `<div class="bg-green-600 text-white p-2 rounded-full border-2 border-white shadow-lg"><svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" /><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" /></svg></div>`,
-        className: "",
-        iconSize: [32, 32],
-        iconAnchor: [16, 16],
-      });
-
-      shopMarkerRef.current = L.marker([shopLat, shopLng], { icon: shopIcon }).addTo(mapRef.current).bindPopup("Laundry Shop");
-      customerMarkerRef.current = L.marker([custLat, custLng], { icon: custIcon }).addTo(mapRef.current).bindPopup("Your Address");
-    }
-
-    // Handle Rider Marker
-    if (riderLocation) {
-      const riderIcon = L.divIcon({
-        html: `<div class="bg-yellow-500 text-white p-2 rounded-full border-2 border-white shadow-xl animate-bounce"><svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" /></svg></div>`,
-        className: "",
-        iconSize: [32, 32],
-        iconAnchor: [16, 16],
-      });
-
-      if (!riderMarkerRef.current) {
-        riderMarkerRef.current = L.marker(riderLocation, { icon: riderIcon }).addTo(mapRef.current).bindPopup("Rider Location");
-      } else {
-        riderMarkerRef.current.setLatLng(riderLocation);
-      }
-      
-      // Auto pan/zoom to fit rider and customer/shop
-      const bounds = L.latLngBounds([shopLat, shopLng], [custLat, custLng]);
-      bounds.extend(riderLocation);
-      mapRef.current.fitBounds(bounds, { padding: [50, 50] });
-    }
-
-    return () => {
-      // Map cleanup on unmount
-    };
-  }, [loading, error, order, riderLocation]);
 
   const handleReviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -261,12 +192,14 @@ export default function OrderTracking() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         {/* Tracking Map */}
         <div className="lg:col-span-2">
-          <div 
-            ref={mapContainerRef} 
-            className="w-full h-[400px] md:h-[500px] rounded-3xl border border-gray-150 shadow-inner z-0" 
+          <LiveTrackingMap
+            shopLocation={order.shopId.location.coordinates}
+            customerLocation={order.pickup.location.coordinates}
+            riderLocation={riderLocation ?? undefined}
+            className="w-full h-[400px] md:h-[500px] rounded-3xl border border-gray-200 shadow-inner"
           />
           {riderLocation && (
-            <p className="text-xs text-gray-500 mt-2 text-center">🏍️ Live location streamed from rider GPS simulator</p>
+            <p className="text-xs text-gray-500 mt-2 text-center">🏍️ Live location streamed from rider GPS</p>
           )}
         </div>
 

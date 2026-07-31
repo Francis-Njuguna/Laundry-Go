@@ -44,6 +44,13 @@ export function isValidTransition(from: OrderStatus, to: OrderStatus): boolean {
   return ORDER_STATUS_TRANSITIONS[from]?.includes(to) ?? false;
 }
 
+/**
+ * How long a shop owner has to Accept/Reject a REQUESTED order before the
+ * dashboard flags it as overdue. Shared so the countdown the owner sees and any
+ * future server-side auto-reject job agree on one deadline.
+ */
+export const ORDER_ACCEPT_WINDOW_SECONDS = 120;
+
 export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   [OrderStatus.REQUESTED]: "Order Requested",
   [OrderStatus.ACCEPTED]: "Order Accepted",

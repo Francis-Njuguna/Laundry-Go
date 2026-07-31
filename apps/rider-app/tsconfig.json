@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "types": ["google.maps", "vite/client"],
+    "paths": {
+      "@laundrygo/shared": ["../../packages/shared/src/index.ts"],
+      "@laundrygo/ui":     ["../../packages/ui/src/index.ts"]
+    }
+  },
+  "include": ["src"]
+}
