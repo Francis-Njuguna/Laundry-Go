@@ -4,9 +4,11 @@ export * from "./components/Badge";
 export * from "./components/Card";
 export * from "./components/Spinner";
 
-// Google Maps Platform integration
-export * from "./maps/loader";
-export * from "./maps/useGoogleMaps";
+// OpenStreetMap integration — Leaflet tiles, Nominatim geocoding, OSRM routing.
+// No API key or billing account is required by any of these.
+export * from "./maps/osm";
+export * from "./maps/geocoding";
+export * from "./maps/routing";
 export * from "./maps/LiveTrackingMap";
 export * from "./maps/NavigationMap";
 export * from "./maps/AddressAutocomplete";

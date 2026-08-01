@@ -1,0 +1,21 @@
+# Host node_modules must never reach the image: they contain platform-native
+# binaries built for the host OS, and `npm ci` reinstalls them inside the
+# container anyway.
+node_modules
+**/node_modules
+
+# Build output — regenerated during the image build.
+dist
+**/dist
+
+# Secrets and local-only state.
+.env
+.env.local
+.git
+.gitignore
+
+# Tooling that has no place in a production image.
+.preview
+.claude
+*.log
+*.md

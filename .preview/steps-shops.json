@@ -1,0 +1,17 @@
+[
+  {
+    "label": "in-page-shop-fetch",
+    "wait": 2500,
+    "eval": "fetch('/api/shops?lng=36.782&lat=-1.2921&maxDistance=100000', { headers: { Authorization: 'Bearer ' + localStorage.getItem('lg_token') } }).then(r => r.text().then(t => r.status + ' :: len=' + t.length + ' :: ' + t.slice(0, 200))).catch(e => 'THREW: ' + e.message)"
+  },
+  {
+    "label": "reload-and-settle",
+    "reload": true,
+    "wait": 5000
+  },
+  {
+    "label": "dom-after-reload",
+    "wait": 1000,
+    "eval": "(() => ({ url: location.pathname, cards: document.querySelectorAll('a[href^=\"/shop/\"]').length, bodyText: (document.body.innerText || '').trim().replace(/\\n{2,}/g, ' | ').slice(0, 400) }))()"
+  }
+]

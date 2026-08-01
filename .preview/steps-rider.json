@@ -1,0 +1,27 @@
+[
+  {
+    "label": "clear-session",
+    "wait": 500,
+    "eval": "(() => { localStorage.removeItem('lg_token'); localStorage.removeItem('lg_user'); return 'cleared'; })()"
+  },
+  {
+    "label": "reload",
+    "reload": true,
+    "wait": 3500
+  },
+  {
+    "label": "fill-only",
+    "wait": 1200,
+    "eval": "(() => { const desc = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value'); const set = (el, v) => { if (!el) return 'missing'; desc.set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); return el.value; }; const ins = [...document.querySelectorAll('input')]; return { email: set(ins.find(i => i.type === 'email'), 'eric@example.com'), pass: set(ins.find(i => i.type === 'password'), 'Password123') }; })()"
+  },
+  {
+    "label": "submit-only",
+    "wait": 4000,
+    "eval": "(() => { const f = document.querySelector('form'); if (!f) return 'no form'; f.requestSubmit(); return 'submitted'; })()"
+  },
+  {
+    "label": "result",
+    "wait": 3000,
+    "eval": "(() => ({ hasToken: !!localStorage.getItem('lg_token'), user: JSON.parse(localStorage.getItem('lg_user') || 'null')?.name || null, role: JSON.parse(localStorage.getItem('lg_user') || 'null')?.role || null, buttons: [...document.querySelectorAll('button')].map(b => b.innerText.trim()), bodyText: (document.body.innerText || '').trim().replace(/\\n{2,}/g, ' | ').slice(0, 700) }))()"
+  }
+]

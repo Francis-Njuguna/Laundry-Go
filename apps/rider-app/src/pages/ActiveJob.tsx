@@ -108,7 +108,7 @@ export default function ActiveJob({
             {(job.items ?? []).map((i: any) => `${i.qty}× ${i.type}`).join(", ") || "—"}
           </p>
           <p>
-            <span className="text-gray-400">Payment:</span> ₦{job.price} ({job.paymentMethod})
+            <span className="text-gray-400">Payment:</span> KES {job.price} ({job.paymentMethod})
             {job.paymentMethod === "cash" && job.paymentStatus !== "paid" && (
               <span className="ml-2 text-amber-700 font-medium">Collect on delivery</span>
             )}

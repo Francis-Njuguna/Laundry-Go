@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useMemo } from "react";
+import type { Socket } from "socket.io-client";
 import api from "../api/axios";
 import { Card, Spinner, Badge, Button, StatusBadge } from "@laundrygo/ui";
 import { OrderStatus, ORDER_STATUS_LABELS } from "@laundrygo/shared";
@@ -45,7 +46,7 @@ export default function Orders({ shopIds }: OrdersProps) {
   const socket = useSocket(
     shopIds.length > 0,
     useCallback(
-      (s) => {
+      (s: Socket) => {
         shopIds.forEach((shopId) => s.emit("shop:join", { shopId }));
       },
       [shopIds.join(",")]

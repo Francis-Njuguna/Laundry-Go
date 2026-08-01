@@ -1,0 +1,17 @@
+[
+  {
+    "label": "probe-proxy",
+    "wait": 1500,
+    "eval": "fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'alice@example.com', password: 'Password123' }) }).then(r => r.text().then(t => r.status + ' :: ' + t.slice(0, 300))).catch(e => 'FETCH THREW: ' + e.message)"
+  },
+  {
+    "label": "fill-and-submit-form",
+    "wait": 3500,
+    "eval": "(() => { const set = (el, v) => { const d = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set; d.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); }; const ins = [...document.querySelectorAll('input')]; set(ins.find(i => i.type === 'email') || ins[0], 'alice@example.com'); set(ins.find(i => i.type === 'password') || ins[1], 'Password123'); const form = document.querySelector('form'); if (!form) return 'no form element'; form.requestSubmit ? form.requestSubmit() : form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); return 'form submitted'; })()"
+  },
+  {
+    "label": "result",
+    "wait": 2000,
+    "eval": "(() => ({ url: location.pathname, hasToken: !!localStorage.getItem('lg_token'), user: JSON.parse(localStorage.getItem('lg_user') || 'null')?.name || null, bodyText: (document.body.innerText || '').trim().replace(/\\n{2,}/g, ' | ').slice(0, 600) }))()"
+  }
+]

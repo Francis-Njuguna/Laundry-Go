@@ -1,0 +1,74 @@
+# Local/production-like stack for the LaundryGo backend plus its datastores.
+# The three Vite frontends stay on the host dev servers (npm run dev:customer,
+# dev:owner, dev:rider) — they are static bundles at deploy time and need no
+# container to run against this API.
+#
+#   docker compose up --build
+#
+# Note the build context is the repo root, not backend/: the backend imports
+# @laundrygo/shared from packages/, so the context must span both workspaces.
+services:
+  mongo:
+    image: mongo:7
+    container_name: laundrygo-mongo
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      # Gate the API on a real ping, not just process start, so the backend does
+      # not boot into a connection error on a cold volume.
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  redis:
+    image: redis:7-alpine
+    container_name: laundrygo-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: laundrygo-backend
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      # Service names, not localhost — inside the compose network each container
+      # has its own loopback.
+      MONGODB_URI: mongodb://mongo:27017/laundrygo
+      REDIS_URL: redis://redis:6379
+      # Required by backend/src/config/env.ts; no default, so compose fails fast
+      # rather than booting with a weak secret.
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
+      CUSTOMER_APP_URL: ${CUSTOMER_APP_URL:-http://localhost:5173}
+      OWNER_DASHBOARD_URL: ${OWNER_DASHBOARD_URL:-http://localhost:5174}
+      RIDER_APP_URL: ${RIDER_APP_URL:-http://localhost:5175}
+      # Maps need no backend configuration: tiles, geocoding and routing are all
+      # browser-side calls to keyless OpenStreetMap services.
+    ports:
+      - "4000:4000"
+
+volumes:
+  mongo-data:
+  redis-data:

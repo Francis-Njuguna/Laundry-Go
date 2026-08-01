@@ -32,8 +32,14 @@ export default function App() {
     setUser(null);
   };
 
+  // BrowserRouter must wrap the unauthenticated branch too — Auth calls
+  // useNavigate(), which throws outside a Router context.
   if (!token || user?.role !== "customer") {
-    return <Auth onLoginSuccess={handleLoginSuccess} />;
+    return (
+      <BrowserRouter>
+        <Auth onLoginSuccess={handleLoginSuccess} />
+      </BrowserRouter>
+    );
   }
 
   return (

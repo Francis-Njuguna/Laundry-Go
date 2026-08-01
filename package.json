@@ -8,14 +8,17 @@
     "backend"
   ],
   "scripts": {
-    "dev:backend": "yarn workspace backend dev",
-    "dev:customer": "yarn workspace customer-app dev",
-    "dev:owner": "yarn workspace owner-dashboard dev",
-    "dev:rider": "yarn workspace rider-app dev",
-    "seed": "yarn workspace backend seed",
-    "build:all": "yarn workspaces run build"
+    "dev:backend": "npm run dev --workspace backend",
+    "dev:customer": "npm run dev --workspace customer-app",
+    "dev:owner": "npm run dev --workspace owner-dashboard",
+    "dev:rider": "npm run dev --workspace rider-app",
+    "seed": "npm run seed --workspace backend",
+    "build:all": "npm run build --workspaces --if-present"
   },
   "devDependencies": {
     "typescript": "^5.4.5"
+  },
+  "allowScripts": {
+    "esbuild@0.21.5": true
   }
 }

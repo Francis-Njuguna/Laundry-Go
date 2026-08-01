@@ -26,6 +26,5 @@ export const env = {
   OWNER_DASHBOARD_URL: optional("OWNER_DASHBOARD_URL", "http://localhost:5174"),
   RIDER_APP_URL:      optional("RIDER_APP_URL", "http://localhost:5175"),
 
-  GOOGLE_MAPS_API_KEY: optional("GOOGLE_MAPS_API_KEY"),
   STRIPE_SECRET_KEY:   optional("STRIPE_SECRET_KEY"),
 };

@@ -26,6 +26,13 @@ const RIDER_ALLOWED_STATUSES: OrderStatus[] = [
   OrderStatus.DELIVERED,
 ];
 
+/** Statuses on the shop→customer return leg: proof photos here are delivery proof. */
+const DROPOFF_LEG_STATUSES: OrderStatus[] = [
+  OrderStatus.RIDER_EN_ROUTE_TO_CUSTOMER_DROPOFF,
+  OrderStatus.RIDER_ARRIVED_AT_DROPOFF,
+  OrderStatus.DELIVERED,
+];
+
 router.get("/me", authenticate, authorize("rider"), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const rider = await Rider.findOne({ userId: req.user!.userId });
@@ -144,8 +151,15 @@ router.patch("/jobs/:orderId/status", authenticate, authorize("rider"), async (r
       timestamp: new Date(),
     });
 
+    // Proof photos belong to the leg they were taken on. Delivery-leg proof was
+    // previously appended to pickup.photoUrls, which surfaced the wrong image
+    // (or none) as the customer's delivery confirmation.
     if (proofPhotoUrl) {
-      order.pickup.photoUrls = [...(order.pickup.photoUrls ?? []), proofPhotoUrl];
+      if (DROPOFF_LEG_STATUSES.includes(status)) {
+        order.dropoff.photoUrls = [...(order.dropoff.photoUrls ?? []), proofPhotoUrl];
+      } else {
+        order.pickup.photoUrls = [...(order.pickup.photoUrls ?? []), proofPhotoUrl];
+      }
     }
 
     // Starting a leg marks the job active so GPS reaches the customer's map;

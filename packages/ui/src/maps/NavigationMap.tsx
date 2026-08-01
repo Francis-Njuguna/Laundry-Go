@@ -1,13 +1,17 @@
 import React, { useEffect, useRef, useState } from "react";
-import { useGoogleMaps } from "./useGoogleMaps";
-import { Spinner } from "../components/Spinner";
-import { distanceMetres } from "./loader";
+import L from "leaflet";
+import "leaflet/dist/leaflet.css";
+import { MAP_ATTRIBUTION, TILE_URL, distanceMetres } from "./osm";
+import { fetchRoute, RouteStep } from "./routing";
 
-export interface NavigationStep {
-  /** HTML instruction string from the Directions API, e.g. "Turn <b>left</b> onto…" */
-  instructionHtml: string;
-  distanceText: string;
-}
+/**
+ * A turn-by-turn entry.
+ *
+ * Formerly `instructionHtml`, holding pre-formatted markup from the Directions
+ * API. OSRM returns structured maneuvers instead, so the instruction is now
+ * plain text and is rendered as text — no `dangerouslySetInnerHTML`.
+ */
+export type NavigationStep = RouteStep;
 
 export interface NavigationMapProps {
   /** Rider's current GPS position [lng, lat] */
@@ -19,13 +23,24 @@ export interface NavigationMapProps {
   className?: string;
 }
 
+/** Circular CSS marker — replaces SymbolPath.CIRCLE, and needs no image asset. */
+function dotIcon(color: string, size: number, ring: number): L.DivIcon {
+  return L.divIcon({
+    className: "",
+    html: `<span style="display:block;width:${size}px;height:${size}px;border-radius:9999px;background:${color};border:${ring}px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.4)"></span>`,
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2],
+  });
+}
+
 /**
  * Rider-facing navigation: route from the rider's live GPS to the current leg's
  * destination, plus turn-by-turn steps.
  *
- * Directions is a billed call and the rider's GPS updates every few seconds, so the
- * route is only re-requested once the rider has moved >150m from the last request
- * point. Steps and ETA persist between refreshes.
+ * The rider's GPS updates every few seconds and OSRM's public instance is a
+ * shared community resource, so the route is only re-requested once the rider
+ * has moved >150m from the last request point. Steps and ETA persist between
+ * refreshes.
  */
 export function NavigationMap({
   origin,
@@ -33,11 +48,10 @@ export function NavigationMap({
   destinationLabel,
   className = "",
 }: NavigationMapProps) {
-  const { status } = useGoogleMaps(["places", "geometry"]);
-  const mapRef = useRef<HTMLDivElement>(null);
-  const googleMapRef = useRef<google.maps.Map | null>(null);
-  const rendererRef = useRef<google.maps.DirectionsRenderer | null>(null);
-  const riderMarkerRef = useRef<google.maps.Marker | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<L.Map | null>(null);
+  const routeLineRef = useRef<L.Polyline | null>(null);
+  const riderMarkerRef = useRef<L.Marker | null>(null);
   const lastRouteOriginRef = useRef<{ lat: number; lng: number } | null>(null);
 
   const [steps, setSteps] = useState<NavigationStep[]>([]);
@@ -47,132 +61,107 @@ export function NavigationMap({
 
   // Initialize the map centred on the destination — it is known before GPS arrives.
   useEffect(() => {
-    if (status !== "ready" || !mapRef.current || googleMapRef.current) return;
+    if (!containerRef.current || mapRef.current) return;
 
     const [destLng, destLat] = destination;
-    const map = new google.maps.Map(mapRef.current, {
-      center: { lat: destLat, lng: destLng },
+    const map = L.map(containerRef.current, {
+      center: [destLat, destLng],
       zoom: 14,
-      mapTypeControl: false,
-      streetViewControl: false,
       zoomControl: true,
+      attributionControl: true,
     });
-    googleMapRef.current = map;
 
-    // The renderer draws the route line and the destination pin; the rider's own
-    // marker is managed separately so it can move without redrawing the route.
-    rendererRef.current = new google.maps.DirectionsRenderer({
-      map,
-      suppressMarkers: false,
-      polylineOptions: { strokeColor: "#2563eb", strokeWeight: 5, strokeOpacity: 0.8 },
-    });
-  }, [status, destination]);
+    L.tileLayer(TILE_URL, { attribution: MAP_ATTRIBUTION, maxZoom: 19 }).addTo(map);
+
+    // Destination pin. The Google renderer drew this for us; with Leaflet the
+    // route line and the pin are separate layers, which is why the rider marker
+    // below can move without the route being redrawn.
+    L.marker([destLat, destLng], {
+      icon: dotIcon("#2563eb", 20, 2),
+      title: destinationLabel || "Destination",
+    })
+      .addTo(map)
+      .bindTooltip(destinationLabel || "Destination");
+
+    requestAnimationFrame(() => map.invalidateSize());
+
+    mapRef.current = map;
+
+    return () => {
+      map.remove();
+      mapRef.current = null;
+      routeLineRef.current = null;
+      riderMarkerRef.current = null;
+    };
+  }, [destination, destinationLabel]);
 
   // Move the rider marker on every GPS tick; re-route only on significant movement.
   useEffect(() => {
-    if (status !== "ready" || !googleMapRef.current || !origin) return;
+    const map = mapRef.current;
+    if (!map || !origin) return;
 
     const [lng, lat] = origin;
     const pos = { lat, lng };
 
     if (!riderMarkerRef.current) {
-      riderMarkerRef.current = new google.maps.Marker({
-        position: pos,
-        map: googleMapRef.current,
+      riderMarkerRef.current = L.marker([lat, lng], {
+        icon: dotIcon("#eab308", 16, 3),
         title: "You",
-        zIndex: 999,
-        icon: {
-          path: google.maps.SymbolPath.CIRCLE,
-          scale: 8,
-          fillColor: "#eab308",
-          fillOpacity: 1,
-          strokeColor: "#fff",
-          strokeWeight: 3,
-        },
-      });
+        zIndexOffset: 999,
+      })
+        .addTo(map)
+        .bindTooltip("You");
     } else {
-      riderMarkerRef.current.setPosition(pos);
+      riderMarkerRef.current.setLatLng([lat, lng]);
     }
 
     const last = lastRouteOriginRef.current;
-    if (!last || distanceMetres(last, pos) > 150) {
-      lastRouteOriginRef.current = pos;
-      void fetchRoute(pos);
-    }
-  }, [status, origin, destination]);
+    if (last && distanceMetres(last, pos) <= 150) return;
+    lastRouteOriginRef.current = pos;
 
-  async function fetchRoute(from: { lat: number; lng: number }) {
-    if (!rendererRef.current) return;
-    try {
-      const service = new google.maps.DirectionsService();
-      const [destLng, destLat] = destination;
-      const result = await service.route({
-        origin: from,
-        destination: { lat: destLat, lng: destLng },
-        travelMode: google.maps.TravelMode.DRIVING,
+    const controller = new AbortController();
+    const [destLng, destLat] = destination;
+
+    fetchRoute(pos, { lat: destLat, lng: destLng }, controller.signal)
+      .then((route) => {
+        const activeMap = mapRef.current;
+        if (!activeMap || controller.signal.aborted) return;
+
+        if (routeLineRef.current) routeLineRef.current.remove();
+        routeLineRef.current = L.polyline(route.coordinates, {
+          color: "#2563eb",
+          weight: 5,
+          opacity: 0.8,
+        }).addTo(activeMap);
+
+        activeMap.fitBounds(routeLineRef.current.getBounds(), { padding: [40, 40] });
+
+        setEta(route.durationText);
+        setDistance(route.distanceText);
+        setSteps(route.steps);
+        setRouteError("");
+      })
+      .catch((err) => {
+        if (err?.name === "AbortError") return;
+        console.error("Route request failed", err);
+        setRouteError("Could not calculate a route right now.");
       });
 
-      const leg = result.routes[0]?.legs[0];
-      if (!leg) return;
-
-      rendererRef.current.setDirections(result);
-      setEta(leg.duration?.text ?? null);
-      setDistance(leg.distance?.text ?? null);
-      setSteps(
-        leg.steps.map((s) => ({
-          instructionHtml: s.instructions,
-          distanceText: s.distance?.text ?? "",
-        }))
-      );
-      setRouteError("");
-    } catch (err) {
-      console.error("Directions request failed", err);
-      setRouteError("Could not calculate a route right now.");
-    }
-  }
-
-  if (status === "loading") {
-    return (
-      <div className={`flex items-center justify-center bg-gray-100 ${className}`}>
-        <Spinner size="lg" />
-      </div>
-    );
-  }
-
-  if (status === "no-key") {
-    return (
-      <div className={`flex flex-col items-center justify-center bg-gray-50 p-6 ${className}`}>
-        <p className="text-sm text-gray-600 text-center mb-2">
-          Navigation requires a Google Maps API key.
-        </p>
-        <p className="text-xs text-gray-400 text-center">
-          Add <code className="bg-gray-200 px-1 rounded">VITE_GOOGLE_MAPS_API_KEY</code> to your{" "}
-          <code>.env</code> at the project root.
-        </p>
-      </div>
-    );
-  }
-
-  if (status === "error") {
-    return (
-      <div className={`flex items-center justify-center bg-red-50 text-red-700 p-4 ${className}`}>
-        <p className="text-sm">Failed to load Google Maps.</p>
-      </div>
-    );
-  }
+    return () => controller.abort();
+  }, [origin, destination]);
 
   return (
     <div className="flex flex-col gap-3">
       <div className="relative">
-        <div ref={mapRef} className={className} />
+        <div ref={containerRef} className={className} />
         {(eta || distance) && (
-          <div className="absolute top-3 left-1/2 -translate-x-1/2 bg-white/95 backdrop-blur px-4 py-2 rounded-xl shadow-lg border border-gray-200 flex items-center gap-3">
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-[1000] bg-white/95 backdrop-blur px-4 py-2 rounded-xl shadow-lg border border-gray-200 flex items-center gap-3">
             {eta && <span className="text-sm font-semibold text-gray-900">{eta}</span>}
             {distance && <span className="text-xs text-gray-500">{distance}</span>}
           </div>
         )}
         {!origin && (
-          <div className="absolute inset-x-0 bottom-3 mx-auto w-fit bg-amber-50 border border-amber-200 text-amber-800 text-xs px-3 py-1.5 rounded-lg">
+          <div className="absolute inset-x-0 bottom-3 z-[1000] mx-auto w-fit bg-amber-50 border border-amber-200 text-amber-800 text-xs px-3 py-1.5 rounded-lg">
             Waiting for GPS…
           </div>
         )}
@@ -194,11 +183,7 @@ export function NavigationMap({
                   {idx + 1}
                 </span>
                 <div className="min-w-0">
-                  {/* Directions API returns pre-formatted HTML (bold street names, etc.) */}
-                  <p
-                    className="text-sm text-gray-800 [&_b]:font-semibold"
-                    dangerouslySetInnerHTML={{ __html: step.instructionHtml }}
-                  />
+                  <p className="text-sm text-gray-800">{step.instruction}</p>
                   {step.distanceText && (
                     <p className="text-xs text-gray-400 mt-0.5">{step.distanceText}</p>
                   )}

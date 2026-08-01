@@ -48,7 +48,7 @@ export default function Earnings() {
     <div className="flex flex-col gap-4 pb-4">
       <Card className="p-6 bg-gradient-to-br from-yellow-500 to-amber-600 text-white border-0">
         <p className="text-yellow-100 text-sm">Today</p>
-        <p className="text-4xl font-bold mt-1">₦{data.todayEarnings.toLocaleString()}</p>
+        <p className="text-4xl font-bold mt-1">KES {data.todayEarnings.toLocaleString()}</p>
         <p className="text-yellow-100 text-sm mt-1">
           {data.todayJobs} {data.todayJobs === 1 ? "delivery" : "deliveries"}
         </p>
@@ -58,7 +58,7 @@ export default function Earnings() {
         <Card className="p-4">
           <p className="text-xs text-gray-400 uppercase tracking-wide">All time</p>
           <p className="text-2xl font-bold text-gray-900 mt-1">
-            ₦{data.totalEarnings.toLocaleString()}
+            KES {data.totalEarnings.toLocaleString()}
           </p>
         </Card>
         <Card className="p-4">
@@ -70,7 +70,7 @@ export default function Earnings() {
       <Card className="p-4">
         <p className="text-sm text-gray-600">
           You earn a flat{" "}
-          <span className="font-semibold text-gray-900">₦{data.feePerJob}</span> per
+          <span className="font-semibold text-gray-900">KES {data.feePerJob}</span> per
           completed delivery. Cash you collect at the door belongs to the shop — hand it
           over when you next drop off.
         </p>

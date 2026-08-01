@@ -39,12 +39,13 @@ async function seed() {
       { name: "Admin LaundryGo",email: "admin@example.com",  phone: "+254700000007", role: "admin",    passwordHash: "Admin1234!" },
     ]);
 
-  // NOTE: Passwords are hashed by the pre-save hook, but insertMany bypasses hooks.
-  // For a proper seed we hash manually below.
+  // NOTE: insertMany bypasses the pre-save hash hook, so we hash manually here.
+  // Write with updateOne rather than save() — save() would re-fire the hook and
+  // hash the already-hashed value a second time, breaking login.
   const bcrypt = await import("bcryptjs");
   for (const u of [customer1, customer2, owner1, owner2, riderUser1, riderUser2, admin]) {
-    u.passwordHash = await bcrypt.hash(u.passwordHash, 12);
-    await u.save();
+    const hashed = await bcrypt.hash(u.passwordHash, 12);
+    await User.updateOne({ _id: u._id }, { $set: { passwordHash: hashed } });
   }
 
   console.log("👤  Users seeded");

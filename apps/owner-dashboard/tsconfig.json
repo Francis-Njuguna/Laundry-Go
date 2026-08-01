@@ -7,7 +7,10 @@
     "strict": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
-    "types": ["google.maps", "vite/client"],
+    // Vite compiles the TS itself; `tsc` in the build script is a typecheck
+    // gate only. Without noEmit it litters .js next to every source file.
+    "noEmit": true,
+    "types": ["vite/client"],
     "paths": {
       "@laundrygo/shared": ["../../packages/shared/src/index.ts"],
       "@laundrygo/ui":     ["../../packages/ui/src/index.ts"]

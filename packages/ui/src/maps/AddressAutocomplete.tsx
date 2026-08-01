@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { useGoogleMaps } from "./useGoogleMaps";
+import { GeocodeSuggestion, searchAddress } from "./geocoding";
 
 export interface PlaceResult {
   address: string;
@@ -19,10 +19,17 @@ export interface AddressAutocompleteProps {
   country?: string;
 }
 
+/** Nominatim's usage policy caps at ~1 req/s; 450ms of idle typing stays well inside it. */
+const DEBOUNCE_MS = 450;
+const MIN_QUERY_LENGTH = 3;
+
 /**
- * Places-backed address field. Falls back to a plain text input when Maps is
- * unavailable, so address entry still works without an API key — the caller
- * keeps whatever coordinates it already had in that case.
+ * Nominatim-backed address field. Suggestions are fetched on debounced typing
+ * and rendered in an owned dropdown — unlike the Places widget, which bound
+ * itself to the input element and drew its own list.
+ *
+ * Free-typing always works: if the user never picks a suggestion the caller
+ * keeps whatever coordinates it already had, exactly as before.
  */
 export function AddressAutocomplete({
   label,
@@ -33,55 +40,124 @@ export function AddressAutocomplete({
   required,
   country = "KE",
 }: AddressAutocompleteProps) {
-  const { status } = useGoogleMaps(["places"]);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const autocompleteRef = useRef<google.maps.places.Autocomplete | null>(null);
+  const [suggestions, setSuggestions] = useState<GeocodeSuggestion[]>([]);
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [warning, setWarning] = useState("");
 
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  /**
+   * Suppresses the next search. Picking a suggestion pushes its address up
+   * through onChange, which comes back down as a new `value` — without this the
+   * component would immediately re-query the address it just resolved.
+   */
+  const skipNextSearchRef = useRef(false);
+
   useEffect(() => {
-    if (status !== "ready" || !inputRef.current || autocompleteRef.current) return;
+    if (skipNextSearchRef.current) {
+      skipNextSearchRef.current = false;
+      return;
+    }
 
-    const autocomplete = new google.maps.places.Autocomplete(inputRef.current, {
-      fields: ["formatted_address", "geometry", "name"],
-      componentRestrictions: country ? { country } : undefined,
-    });
-    autocompleteRef.current = autocomplete;
+    const query = value.trim();
+    if (query.length < MIN_QUERY_LENGTH) {
+      setSuggestions([]);
+      setOpen(false);
+      return;
+    }
 
-    autocomplete.addListener("place_changed", () => {
-      const place = autocomplete.getPlace();
-      const loc = place.geometry?.location;
-      if (!loc) {
-        // Happens when the user submits free text without picking a suggestion.
-        setWarning("Pick a suggestion from the list so we can locate you precisely.");
-        return;
-      }
-      setWarning("");
-      const address = place.formatted_address ?? place.name ?? "";
-      onChange(address);
-      onPlaceSelected({ address, coordinates: [loc.lng(), loc.lat()] });
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      setLoading(true);
+      searchAddress(query, country, controller.signal)
+        .then((results) => {
+          if (controller.signal.aborted) return;
+          setSuggestions(results);
+          setOpen(results.length > 0);
+          setWarning(
+            results.length === 0 ? "No matching address found — you can keep typing." : ""
+          );
+        })
+        .catch((err) => {
+          if (err?.name === "AbortError") return;
+          console.error("Address lookup failed", err);
+          setWarning("Address suggestions are unavailable — typing still works.");
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
+    }, DEBOUNCE_MS);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [value, country]);
+
+  // Close the dropdown on outside click.
+  useEffect(() => {
+    if (!open) return;
+    function onDocumentClick(e: MouseEvent) {
+      if (!wrapperRef.current?.contains(e.target as Node)) setOpen(false);
+    }
+    document.addEventListener("mousedown", onDocumentClick);
+    return () => document.removeEventListener("mousedown", onDocumentClick);
+  }, [open]);
+
+  function select(suggestion: GeocodeSuggestion) {
+    skipNextSearchRef.current = true;
+    setOpen(false);
+    setSuggestions([]);
+    setWarning("");
+    onChange(suggestion.address);
+    onPlaceSelected({
+      address: suggestion.address,
+      coordinates: suggestion.coordinates,
     });
-  }, [status, country, onChange, onPlaceSelected]);
+  }
 
   return (
-    <div className="flex flex-col gap-1 w-full">
+    <div className="flex flex-col gap-1 w-full relative" ref={wrapperRef}>
       {label && <label className="text-sm font-medium text-gray-700">{label}</label>}
-      <input
-        ref={inputRef}
-        type="text"
-        className="w-full px-3 py-2 rounded-xl border border-gray-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        required={required}
-        // Chrome ignores autocomplete="off" on Places-bound inputs; this is the workaround.
-        autoComplete="new-password"
-      />
-      {warning && <p className="text-xs text-amber-600">{warning}</p>}
-      {status === "no-key" && (
-        <p className="text-xs text-gray-400">
-          Address suggestions need a Google Maps API key — typing still works.
-        </p>
+      <div className="relative">
+        <input
+          type="text"
+          className="w-full px-3 py-2 rounded-xl border border-gray-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onFocus={() => suggestions.length > 0 && setOpen(true)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setOpen(false);
+          }}
+          placeholder={placeholder}
+          required={required}
+          // Keeps the browser's own saved-address dropdown from covering ours.
+          autoComplete="off"
+        />
+        {loading && (
+          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-gray-400">
+            …
+          </span>
+        )}
+      </div>
+
+      {open && suggestions.length > 0 && (
+        <ul className="absolute z-50 top-full left-0 right-0 mt-1 bg-white border border-gray-200 rounded-xl shadow-lg max-h-60 overflow-y-auto">
+          {suggestions.map((suggestion) => (
+            <li key={suggestion.id}>
+              <button
+                type="button"
+                className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-brand-50 focus:bg-brand-50 focus:outline-none"
+                onClick={() => select(suggestion)}
+              >
+                {suggestion.address}
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
+
+      {warning && <p className="text-xs text-amber-600">{warning}</p>}
     </div>
   );
 }

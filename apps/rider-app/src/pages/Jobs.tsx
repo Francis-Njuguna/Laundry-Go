@@ -94,7 +94,7 @@ function JobRow({
           </p>
           <p className="text-xs text-gray-500 truncate">{job.pickup?.address}</p>
           <p className="text-xs text-gray-400 mt-1">
-            {new Date(job.createdAt).toLocaleString()} · ₦{job.price}
+            {new Date(job.createdAt).toLocaleString()} · KES {job.price}
           </p>
         </div>
         <StatusBadge status={job.status} />

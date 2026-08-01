@@ -8,9 +8,12 @@
     "declaration": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
-    "outDir": "./dist",
-    "rootDir": "./src",
-    "types": ["google.maps", "vite/client"],
+    // Typecheck gate only. Every consumer (all three Vite apps) aliases
+    // @laundrygo/ui straight to src/index.ts, so nothing reads dist/. Emitting
+    // also forced rootDir to span the sibling shared/src via paths, raising
+    // TS6059 on every cross-package import.
+    "noEmit": true,
+    "types": ["vite/client"],
     "paths": {
       "@laundrygo/shared": ["../shared/src/index.ts"]
     }

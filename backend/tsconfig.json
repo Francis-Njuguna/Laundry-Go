@@ -10,6 +10,9 @@
     "resolveJsonModule": true,
     "skipLibCheck": true
   },
-  "include": ["src", "scripts"],
+  // `scripts/` is deliberately excluded: seed runs through ts-node and is never
+  // emitted. Including it forced tsc to widen rootDir to the package root,
+  // which both raised TS6059 and emitted to dist/src/ instead of dist/.
+  "include": ["src"],
   "exclude": ["node_modules", "dist"]
 }

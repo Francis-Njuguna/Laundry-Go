@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
-import { useGoogleMaps } from "./useGoogleMaps";
-import { Spinner } from "../components/Spinner";
-import { distanceMetres } from "./loader";
+import L from "leaflet";
+import "leaflet/dist/leaflet.css";
+import { MAP_ATTRIBUTION, TILE_URL, distanceMetres } from "./osm";
+import { fetchRoute } from "./routing";
 
 export interface LiveTrackingMapProps {
   /** Shop location [lng, lat] */
@@ -14,10 +15,36 @@ export interface LiveTrackingMapProps {
   className?: string;
 }
 
+const FIT_PADDING: L.PointExpression = [50, 50];
+
+/**
+ * Circular CSS marker. Leaflet's default marker is a PNG resolved relative to
+ * the CSS file, which breaks under bundlers; a divIcon keeps the map free of
+ * image assets entirely and reproduces the old SymbolPath.CIRCLE styling.
+ */
+function dotIcon(color: string): L.DivIcon {
+  return L.divIcon({
+    className: "",
+    html: `<span style="display:block;width:20px;height:20px;border-radius:9999px;background:${color};border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.4)"></span>`,
+    iconSize: [20, 20],
+    iconAnchor: [10, 10],
+  });
+}
+
+/** Triangular rider marker — the stand-in for FORWARD_CLOSED_ARROW. */
+function riderIcon(): L.DivIcon {
+  return L.divIcon({
+    className: "",
+    html: `<span style="display:block;width:0;height:0;border-left:8px solid transparent;border-right:8px solid transparent;border-bottom:16px solid #eab308;filter:drop-shadow(0 0 1px #fff) drop-shadow(0 1px 2px rgba(0,0,0,.4))"></span>`,
+    iconSize: [16, 16],
+    iconAnchor: [8, 8],
+  });
+}
+
 /**
  * Renders a map with three markers (shop, customer, rider) and auto-fits bounds.
  * When the rider is moving, requests route + ETA once per significant displacement.
- * Throttled to avoid billing spikes from every GPS ping.
+ * Throttled so a shared public OSRM instance is not hit on every GPS ping.
  */
 export function LiveTrackingMap({
   shopLocation,
@@ -25,182 +52,126 @@ export function LiveTrackingMap({
   riderLocation,
   className = "",
 }: LiveTrackingMapProps) {
-  const { status } = useGoogleMaps(["places", "geometry"]);
-  const mapRef = useRef<HTMLDivElement>(null);
-  const googleMapRef = useRef<google.maps.Map | null>(null);
-  const shopMarkerRef = useRef<google.maps.Marker | null>(null);
-  const customerMarkerRef = useRef<google.maps.Marker | null>(null);
-  const riderMarkerRef = useRef<google.maps.Marker | null>(null);
-  const routePolylineRef = useRef<google.maps.Polyline | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<L.Map | null>(null);
+  const riderMarkerRef = useRef<L.Marker | null>(null);
+  const routeLineRef = useRef<L.Polyline | null>(null);
 
   const [eta, setEta] = useState<string | null>(null);
   const lastRouteRequestRef = useRef<{ lat: number; lng: number } | null>(null);
 
   // Initialize map
   useEffect(() => {
-    if (status !== "ready" || !mapRef.current || googleMapRef.current) return;
+    if (!containerRef.current || mapRef.current) return;
 
     const [shopLng, shopLat] = shopLocation;
-    const map = new google.maps.Map(mapRef.current, {
-      center: { lat: shopLat, lng: shopLng },
-      zoom: 14,
-      disableDefaultUI: false,
-      zoomControl: true,
-      mapTypeControl: false,
-      streetViewControl: false,
-    });
-
-    googleMapRef.current = map;
-
-    // Shop marker
-    shopMarkerRef.current = new google.maps.Marker({
-      position: { lat: shopLat, lng: shopLng },
-      map,
-      title: "Laundry Shop",
-      icon: {
-        path: google.maps.SymbolPath.CIRCLE,
-        scale: 10,
-        fillColor: "#2563eb",
-        fillOpacity: 1,
-        strokeColor: "#fff",
-        strokeWeight: 2,
-      },
-    });
-
-    // Customer marker
     const [custLng, custLat] = customerLocation;
-    customerMarkerRef.current = new google.maps.Marker({
-      position: { lat: custLat, lng: custLng },
-      map,
-      title: "Your Address",
-      icon: {
-        path: google.maps.SymbolPath.CIRCLE,
-        scale: 10,
-        fillColor: "#16a34a",
-        fillOpacity: 1,
-        strokeColor: "#fff",
-        strokeWeight: 2,
-      },
+
+    const map = L.map(containerRef.current, {
+      center: [shopLat, shopLng],
+      zoom: 14,
+      zoomControl: true,
+      attributionControl: true,
     });
 
-    const bounds = new google.maps.LatLngBounds();
-    bounds.extend({ lat: shopLat, lng: shopLng });
-    bounds.extend({ lat: custLat, lng: custLng });
-    map.fitBounds(bounds, { top: 50, bottom: 50, left: 50, right: 50 });
-  }, [status, shopLocation, customerLocation]);
+    L.tileLayer(TILE_URL, { attribution: MAP_ATTRIBUTION, maxZoom: 19 }).addTo(map);
+
+    L.marker([shopLat, shopLng], { icon: dotIcon("#2563eb"), title: "Laundry Shop" })
+      .addTo(map)
+      .bindTooltip("Laundry Shop");
+
+    L.marker([custLat, custLng], { icon: dotIcon("#16a34a"), title: "Your Address" })
+      .addTo(map)
+      .bindTooltip("Your Address");
+
+    map.fitBounds(
+      L.latLngBounds([
+        [shopLat, shopLng],
+        [custLat, custLng],
+      ]),
+      { padding: FIT_PADDING }
+    );
+
+    // The container is sized by Tailwind classes that may not have applied at
+    // the moment Leaflet measured it; recompute once layout settles.
+    requestAnimationFrame(() => map.invalidateSize());
+
+    mapRef.current = map;
+
+    return () => {
+      map.remove();
+      mapRef.current = null;
+      riderMarkerRef.current = null;
+      routeLineRef.current = null;
+    };
+  }, [shopLocation, customerLocation]);
 
   // Update rider marker + request route when rider moves significantly
   useEffect(() => {
-    if (!googleMapRef.current || !riderLocation) return;
+    const map = mapRef.current;
+    if (!map || !riderLocation) return;
 
     const [riderLng, riderLat] = riderLocation;
     const pos = { lat: riderLat, lng: riderLng };
 
     if (!riderMarkerRef.current) {
-      riderMarkerRef.current = new google.maps.Marker({
-        position: pos,
-        map: googleMapRef.current,
+      riderMarkerRef.current = L.marker([riderLat, riderLng], {
+        icon: riderIcon(),
         title: "Rider",
-        icon: {
-          path: google.maps.SymbolPath.FORWARD_CLOSED_ARROW,
-          scale: 5,
-          fillColor: "#eab308",
-          fillOpacity: 1,
-          strokeColor: "#fff",
-          strokeWeight: 2,
-        },
-      });
+      })
+        .addTo(map)
+        .bindTooltip("Rider");
     } else {
-      riderMarkerRef.current.setPosition(pos);
+      riderMarkerRef.current.setLatLng([riderLat, riderLng]);
     }
 
     // Fit bounds including rider
-    const bounds = new google.maps.LatLngBounds();
-    bounds.extend({ lat: shopLocation[1], lng: shopLocation[0] });
-    bounds.extend({ lat: customerLocation[1], lng: customerLocation[0] });
-    bounds.extend(pos);
-    googleMapRef.current.fitBounds(bounds, { top: 50, bottom: 50, left: 50, right: 50 });
+    map.fitBounds(
+      L.latLngBounds([
+        [shopLocation[1], shopLocation[0]],
+        [customerLocation[1], customerLocation[0]],
+        [riderLat, riderLng],
+      ]),
+      { padding: FIT_PADDING }
+    );
 
     // Throttle route requests: only when rider moves >200m from the last request point.
     const last = lastRouteRequestRef.current;
-    if (!last || distanceMetres(last, pos) > 200) {
-      lastRouteRequestRef.current = pos;
-      fetchRoute(pos, { lat: customerLocation[1], lng: customerLocation[0] });
-    }
-  }, [riderLocation, shopLocation, customerLocation]);
+    if (last && distanceMetres(last, pos) <= 200) return;
+    lastRouteRequestRef.current = pos;
 
-  async function fetchRoute(
-    origin: { lat: number; lng: number },
-    destination: { lat: number; lng: number }
-  ) {
-    if (!googleMapRef.current) return;
-    try {
-      const service = new google.maps.DirectionsService();
-      const result = await service.route({
-        origin,
-        destination,
-        travelMode: google.maps.TravelMode.DRIVING,
+    const controller = new AbortController();
+    fetchRoute(
+      pos,
+      { lat: customerLocation[1], lng: customerLocation[0] },
+      controller.signal
+    )
+      .then((route) => {
+        const activeMap = mapRef.current;
+        if (!activeMap || controller.signal.aborted) return;
+
+        if (routeLineRef.current) routeLineRef.current.remove();
+        routeLineRef.current = L.polyline(route.coordinates, {
+          color: "#eab308",
+          opacity: 0.7,
+          weight: 4,
+        }).addTo(activeMap);
+
+        setEta(route.durationText);
+      })
+      .catch((err) => {
+        if (err?.name === "AbortError") return;
+        console.error("Route request failed", err);
       });
 
-      if (result.routes[0]) {
-        const route = result.routes[0];
-        const leg = route.legs[0];
-
-        // Draw polyline
-        if (routePolylineRef.current) {
-          routePolylineRef.current.setMap(null);
-        }
-        routePolylineRef.current = new google.maps.Polyline({
-          path: route.overview_path,
-          geodesic: true,
-          strokeColor: "#eab308",
-          strokeOpacity: 0.7,
-          strokeWeight: 4,
-          map: googleMapRef.current,
-        });
-
-        setEta(leg.duration?.text ?? null);
-      }
-    } catch (err) {
-      console.error("Directions request failed", err);
-    }
-  }
-
-  if (status === "loading") {
-    return (
-      <div className={`flex items-center justify-center bg-gray-100 ${className}`}>
-        <Spinner size="lg" />
-      </div>
-    );
-  }
-
-  if (status === "no-key") {
-    return (
-      <div className={`flex flex-col items-center justify-center bg-gray-50 p-6 ${className}`}>
-        <p className="text-sm text-gray-600 text-center mb-2">
-          Live map requires a Google Maps API key.
-        </p>
-        <p className="text-xs text-gray-400 text-center">
-          Add <code className="bg-gray-200 px-1 rounded">VITE_GOOGLE_MAPS_API_KEY</code> to your{" "}
-          <code>.env</code> at the project root.
-        </p>
-      </div>
-    );
-  }
-
-  if (status === "error") {
-    return (
-      <div className={`flex items-center justify-center bg-red-50 text-red-700 p-4 ${className}`}>
-        <p className="text-sm">Failed to load Google Maps.</p>
-      </div>
-    );
-  }
+    return () => controller.abort();
+  }, [riderLocation, shopLocation, customerLocation]);
 
   return (
     <div className="relative">
-      <div ref={mapRef} className={className} />
+      <div ref={containerRef} className={className} />
       {riderLocation && eta && (
-        <div className="absolute top-4 left-1/2 -translate-x-1/2 bg-white/95 backdrop-blur px-4 py-2 rounded-xl shadow-lg border border-gray-200 flex items-center gap-2">
+        <div className="absolute top-4 left-1/2 -translate-x-1/2 z-[1000] bg-white/95 backdrop-blur px-4 py-2 rounded-xl shadow-lg border border-gray-200 flex items-center gap-2">
           <span className="text-sm font-semibold text-gray-900">ETA: {eta}</span>
         </div>
       )}

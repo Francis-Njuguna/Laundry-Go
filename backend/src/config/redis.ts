@@ -27,13 +27,20 @@ class MockRedis {
 let redisClient: any;
 let isMock = false;
 
+/**
+ * Single shared fallback store. This must be created once at module load, not
+ * per access: the in-memory Map *is* the database in mock mode, so a fresh
+ * instance per call would drop every write before the next read.
+ */
+const mockRedis = new MockRedis();
+
 try {
   redisClient = new Redis(env.REDIS_URL, {
     lazyConnect: true,
     maxRetriesPerRequest: 1,
     connectTimeout: 2000,
   });
-  
+
   redisClient.on("error", (err: any) => {
     console.warn("⚠️  Redis offline or error. Falling back to in-memory store.");
     isMock = true;
@@ -41,14 +48,14 @@ try {
 } catch (err) {
   console.warn("⚠️  Could not create Redis client. Falling back to in-memory store.");
   isMock = true;
-  redisClient = new MockRedis();
+  redisClient = mockRedis;
 }
 
 export const redis = new Proxy({}, {
   get(target, prop) {
     if (isMock || !redisClient) {
-      const mock = new MockRedis() as any;
-      return mock[prop]?.bind(mock);
+      const val = (mockRedis as any)[prop];
+      return typeof val === "function" ? val.bind(mockRedis) : val;
     }
     // Return real redis client property
     const val = redisClient[prop];

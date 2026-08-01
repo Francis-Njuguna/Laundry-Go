@@ -30,6 +30,7 @@ export interface IOrderDocument extends Document {
   dropoff: {
     address: string;
     location: { type: "Point"; coordinates: [number, number] };
+    photoUrls?: string[];
   };
   price: number;
   paymentStatus: "pending" | "paid" | "failed" | "refunded";
@@ -82,8 +83,9 @@ const OrderSchema = new Schema<IOrderDocument>(
       photoUrls:           { type: [String], default: [] },
     },
     dropoff: {
-      address:  { type: String, required: true },
-      location: GeoPointSchema,
+      address:   { type: String, required: true },
+      location:  GeoPointSchema,
+      photoUrls: { type: [String], default: [] },
     },
     price:         { type: Number, required: true, min: 0 },
     paymentStatus: {

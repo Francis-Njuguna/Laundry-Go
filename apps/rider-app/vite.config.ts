@@ -4,6 +4,9 @@ import path from "path";
 
 export default defineConfig({
   plugins: [react()],
+  // Env lives in the monorepo root, not per-app, so VITE_* vars (notably
+  // VITE_NOMINATIM_URL) are shared by all three frontends.
+  envDir: path.resolve(__dirname, "../.."),
   resolve: {
     alias: {
       "@laundrygo/shared": path.resolve(__dirname, "../../packages/shared/src/index.ts"),

@@ -176,7 +176,7 @@ export default function OrderTracking() {
           <div className="flex items-center gap-2">
             <h1 className="text-2xl font-bold text-gray-900">Track Order #{order._id.substring(18)}</h1>
             <Badge color={order.status === OrderStatus.DELIVERED ? "green" : "blue"}>
-              {ORDER_STATUS_LABELS[order.status]}
+              {ORDER_STATUS_LABELS[order.status as OrderStatus]}
             </Badge>
           </div>
           <p className="text-gray-500 text-sm mt-0.5">Shop: <span className="font-semibold">{order.shopId.name}</span></p>

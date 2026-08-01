@@ -1,0 +1,11 @@
+{
+  // CommonJS build consumed by the compiled backend (`node dist/index.js`).
+  // The Vite apps bypass dist entirely — they alias @laundrygo/shared straight
+  // to src/index.ts — so dist only ever needs to satisfy Node's require().
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "outDir": "./dist"
+  }
+}
