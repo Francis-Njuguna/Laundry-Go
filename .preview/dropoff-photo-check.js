@@ -9,11 +9,7 @@ const MONGODB_URI =
   process.env.MONGODB_URI || "mongodb://localhost:27017/laundrygo";
 
 // Mirror of the route's leg-routing predicate (DROPOFF_LEG_STATUSES).
-const DROPOFF_LEG = [
-  "RIDER_EN_ROUTE_TO_CUSTOMER_DROPOFF",
-  "RIDER_ARRIVED_AT_DROPOFF",
-  "DELIVERED",
-];
+const DROPOFF_LEG = ["DeliveryEnRoute", "Delivered"];
 
 (async () => {
   await mongoose.connect(MONGODB_URI);
@@ -52,9 +48,9 @@ const DROPOFF_LEG = [
   const pass =
     pickup.length === 1 &&
     pickup[0] === "pickup-proof.jpg" &&
-    dropoff.length === 3 &&
-    dropoff.includes("DELIVERED.jpg") &&
-    !pickup.some((u) => u.includes("DELIVERED"));
+    dropoff.length === 2 &&
+    dropoff.includes("Delivered.jpg") &&
+    !pickup.some((u) => u.includes("Delivered"));
 
   console.log(
     pass

@@ -24,7 +24,8 @@ import { Order } from "./models/Order";
 import { Rider } from "./models/Rider";
 import { Payment } from "./models/Payment";
 import { Review } from "./models/Review";
-import { OrderStatus } from "@laundrygo/shared";
+import { OrderStatus, isTerminalStatus } from "@laundrygo/shared";
+import { assertMaySettlePayment, assertOrderParticipant } from "./services/orderAccess";
 
 const app = express();
 const httpServer = http.createServer(app);
@@ -43,10 +44,56 @@ app.use("/api/riders", riderRoutes);
 const payRouter = Router();
 payRouter.post("/cash-confirm", authenticate, async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { orderId } = z.object({ orderId: z.string() }).parse(req.body);
+    // The amount is required and checked against the order rather than trusted,
+    // so a caller cannot settle a 5,000 KES order by declaring it was 50.
+    const { orderId, amount } = z
+      .object({ orderId: z.string(), amount: z.number().nonnegative() })
+      .parse(req.body);
+
     const order = await Order.findById(orderId);
     if (!order) { res.status(404).json({ success: false, message: "Order not found" }); return; }
+
+    // Until now this endpoint checked nothing beyond "is logged in": any customer
+    // could mark any stranger's order paid. Settling is a rider/owner/admin action
+    // — the customer handing over the cash is not the party who confirms it.
+    if (!(await assertMaySettlePayment(order, req.user!))) {
+      res.status(403).json({ success: false, message: "Not allowed to settle this order" });
+      return;
+    }
+
+    // Cancelled and Rejected orders are owed nothing; Completed ones are already
+    // settled. Delivered is deliberately still open — that is when cash arrives.
+    if (isTerminalStatus(order.status)) {
+      res.status(409).json({ success: false, message: `Cannot settle an order in state ${order.status}` });
+      return;
+    }
+
+    // Idempotency guard: without it a double-tap writes a second Payment row and
+    // double-counts the shop's revenue.
+    if (order.paymentStatus !== "pending") {
+      res.status(409).json({ success: false, message: `Payment already ${order.paymentStatus}` });
+      return;
+    }
+
+    if (amount !== order.price) {
+      res.status(400).json({ success: false, message: "Amount does not match the order total" });
+      return;
+    }
+
     order.paymentStatus = "paid";
+
+    // Settlement is the other half of the Delivered → Completed gate: the rider's
+    // tap closes cash orders, and this closes the ones where the money landed
+    // after delivery. Whichever happens second completes the order.
+    if (order.status === OrderStatus.Delivered) {
+      order.status = OrderStatus.Completed;
+      order.statusHistory.push({
+        status: OrderStatus.Completed,
+        changedBy: new mongoose.Types.ObjectId(req.user!.userId),
+        timestamp: new Date(),
+      });
+    }
+
     await order.save();
     const payment = await Payment.create({ orderId, amount: order.price, method: order.paymentMethod, status: "paid" });
     res.json({ success: true, data: payment });
@@ -54,6 +101,14 @@ payRouter.post("/cash-confirm", authenticate, async (req: Request, res: Response
 });
 payRouter.get("/order/:orderId", authenticate, async (req: Request, res: Response, next: NextFunction) => {
   try {
+    // Same participant rule as the write path — a payment record exposes the
+    // order total and method, so it is not readable by any logged-in stranger.
+    const order = await Order.findById(req.params.orderId).select("customerId shopId riderId");
+    if (!order) { res.status(404).json({ success: false, message: "Order not found" }); return; }
+    if (!(await assertOrderParticipant(order, req.user!))) {
+      res.status(403).json({ success: false, message: "Not your order" });
+      return;
+    }
     const payment = await Payment.findOne({ orderId: req.params.orderId });
     res.json({ success: true, data: payment });
   } catch (err) { next(err); }
@@ -67,7 +122,7 @@ reviewRouter.post("/", authenticate, authorize("customer"), async (req: Request,
     const body = z.object({ orderId: z.string(), rating: z.number().int().min(1).max(5), comment: z.string().optional() }).parse(req.body);
     const order = await Order.findById(body.orderId);
     if (!order) { res.status(404).json({ success: false, message: "Order not found" }); return; }
-    if (order.status !== OrderStatus.DELIVERED) { res.status(400).json({ success: false, message: "Can only review delivered orders" }); return; }
+    if (order.status !== OrderStatus.Delivered && order.status !== OrderStatus.Completed) { res.status(400).json({ success: false, message: "Can only review delivered orders" }); return; }
     if (order.customerId.toString() !== req.user!.userId) { res.status(403).json({ success: false, message: "Not your order" }); return; }
     const existing = await Review.findOne({ orderId: body.orderId });
     if (existing) { res.status(409).json({ success: false, message: "Already reviewed" }); return; }

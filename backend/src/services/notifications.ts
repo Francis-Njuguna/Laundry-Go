@@ -12,17 +12,17 @@ import { User } from "../models/User";
 
 /** Statuses worth interrupting a customer for. Intermediate machine states are noisy. */
 const CUSTOMER_NOTIFY_STATUSES: OrderStatus[] = [
-  OrderStatus.ACCEPTED,
-  OrderStatus.REJECTED,
-  OrderStatus.RIDER_ASSIGNED,
-  OrderStatus.RIDER_EN_ROUTE_TO_CUSTOMER,
-  OrderStatus.RIDER_ARRIVED_AT_CUSTOMER,
-  OrderStatus.PICKED_UP,
-  OrderStatus.READY_FOR_DELIVERY,
-  OrderStatus.RIDER_EN_ROUTE_TO_CUSTOMER_DROPOFF,
-  OrderStatus.RIDER_ARRIVED_AT_DROPOFF,
-  OrderStatus.DELIVERED,
-  OrderStatus.CANCELLED,
+  OrderStatus.Accepted,
+  OrderStatus.Rejected,
+  OrderStatus.RiderAssigned,
+  OrderStatus.PickupEnRoute,
+  OrderStatus.ArrivedPickup,
+  OrderStatus.PickedUp,
+  OrderStatus.ReadyForDelivery,
+  OrderStatus.DeliveryEnRoute,
+  OrderStatus.Delivered,
+  OrderStatus.Completed,
+  OrderStatus.Cancelled,
 ];
 
 export interface SmsPayload {

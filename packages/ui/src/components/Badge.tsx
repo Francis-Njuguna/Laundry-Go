@@ -13,16 +13,17 @@ const colorClasses: Record<BadgeColor, string> = {
 
 function statusToColor(status: OrderStatus): BadgeColor {
   switch (status) {
-    case OrderStatus.DELIVERED:
+    case OrderStatus.Delivered:
+    case OrderStatus.Completed:
       return "green";
-    case OrderStatus.REJECTED:
-    case OrderStatus.CANCELLED:
+    case OrderStatus.Rejected:
+    case OrderStatus.Cancelled:
       return "red";
-    case OrderStatus.REQUESTED:
+    case OrderStatus.Requested:
       return "yellow";
-    case OrderStatus.WASHING:
-    case OrderStatus.DRYING:
-    case OrderStatus.IRONING:
+    case OrderStatus.Washing:
+    case OrderStatus.Drying:
+    case OrderStatus.Ironing:
       return "blue";
     default:
       return "gray";

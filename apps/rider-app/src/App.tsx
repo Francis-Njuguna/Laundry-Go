@@ -165,7 +165,7 @@ export default function App() {
     );
     // Delivering frees the rider for the next assignment; refresh the profile so
     // the online badge and activeOrderId reflect that.
-    if (updated.status === OrderStatus.DELIVERED) loadRider();
+    if (updated.status === OrderStatus.Delivered || updated.status === OrderStatus.Completed) loadRider();
   }, [loadRider]);
 
   const handleDeclined = useCallback((orderId: string) => {

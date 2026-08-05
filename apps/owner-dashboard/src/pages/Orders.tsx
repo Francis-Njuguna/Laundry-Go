@@ -9,9 +9,10 @@ import { GarmentStageControls } from "../components/GarmentStageControls";
 
 /** Orders that have left the shop's hands entirely. */
 const CLOSED_STATUSES: OrderStatus[] = [
-  OrderStatus.DELIVERED,
-  OrderStatus.CANCELLED,
-  OrderStatus.REJECTED,
+  OrderStatus.Delivered,
+  OrderStatus.Completed,
+  OrderStatus.Cancelled,
+  OrderStatus.Rejected,
 ];
 
 interface OrdersProps {
@@ -101,9 +102,9 @@ export default function Orders({ shopIds }: OrdersProps) {
 
   const { incoming, active, history } = useMemo(() => {
     return {
-      incoming: orders.filter((o) => o.status === OrderStatus.REQUESTED),
+      incoming: orders.filter((o) => o.status === OrderStatus.Requested),
       active: orders.filter(
-        (o) => o.status !== OrderStatus.REQUESTED && !CLOSED_STATUSES.includes(o.status)
+        (o) => o.status !== OrderStatus.Requested && !CLOSED_STATUSES.includes(o.status)
       ),
       history: orders.filter((o) => CLOSED_STATUSES.includes(o.status)),
     };
@@ -202,7 +203,7 @@ interface OrderCardProps {
 
 function OrderCard({ order, busy, onSetStatus }: OrderCardProps) {
   const [overdue, setOverdue] = useState(false);
-  const isIncoming = order.status === OrderStatus.REQUESTED;
+  const isIncoming = order.status === OrderStatus.Requested;
   const itemCount = order.items.reduce((s: number, i: any) => s + i.qty, 0);
 
   return (
@@ -274,7 +275,7 @@ function OrderCard({ order, busy, onSetStatus }: OrderCardProps) {
               size="sm"
               fullWidth
               loading={busy}
-              onClick={() => onSetStatus(order._id, OrderStatus.ACCEPTED)}
+              onClick={() => onSetStatus(order._id, OrderStatus.Accepted)}
             >
               Accept
             </Button>
@@ -283,7 +284,7 @@ function OrderCard({ order, busy, onSetStatus }: OrderCardProps) {
               variant="danger"
               fullWidth
               disabled={busy}
-              onClick={() => onSetStatus(order._id, OrderStatus.REJECTED)}
+              onClick={() => onSetStatus(order._id, OrderStatus.Rejected)}
             >
               Reject
             </Button>

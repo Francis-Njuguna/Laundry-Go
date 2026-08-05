@@ -4,8 +4,14 @@ import mongoose from "mongoose";
 import { Order } from "../models/Order";
 import { Shop } from "../models/Shop";
 import { authenticate, authorize } from "../middleware/auth";
-import { OrderStatus, isValidTransition } from "@laundrygo/shared";
+import {
+  OrderStatus,
+  isValidTransition,
+  ORDER_ACCEPT_WINDOW_SECONDS,
+} from "@laundrygo/shared";
+import { env } from "../config/env";
 import { Rider } from "../models/Rider";
+import { assertOrderParticipant } from "../services/orderAccess";
 import {
   emitOrderStatusUpdate,
   emitNewOrderToShop,
@@ -49,54 +55,38 @@ const CreateOrderSchema = z.object({
 /**
  * Which role is allowed to move an order into a given status.
  * The state machine says *what* transitions are legal; this says *who* may make them.
+ *
+ * The two rider-controlled legs that used to exist as separate states
+ * (IN_TRANSIT_TO_SHOP, RIDER_ARRIVED_AT_DROPOFF) are gone; riders now land
+ * AtLaundry / Delivered in the same move that took the leg's proof.
  */
 const STATUS_ACTOR: Record<OrderStatus, Array<"customer" | "owner" | "rider" | "admin">> = {
-  [OrderStatus.REQUESTED]:  ["customer"],
-  [OrderStatus.ACCEPTED]:   ["owner", "admin"],
-  [OrderStatus.REJECTED]:   ["owner", "admin"],
-  [OrderStatus.RIDER_ASSIGNED]: ["owner", "admin"],
-  [OrderStatus.RIDER_EN_ROUTE_TO_CUSTOMER]: ["rider", "admin"],
-  [OrderStatus.RIDER_ARRIVED_AT_CUSTOMER]:  ["rider", "admin"],
-  [OrderStatus.PICKED_UP]:          ["rider", "admin"],
-  [OrderStatus.IN_TRANSIT_TO_SHOP]: ["rider", "admin"],
-  [OrderStatus.DROPPED_AT_SHOP]:    ["rider", "owner", "admin"],
-  [OrderStatus.WASHING]:            ["owner", "admin"],
-  [OrderStatus.DRYING]:             ["owner", "admin"],
-  [OrderStatus.IRONING]:            ["owner", "admin"],
-  [OrderStatus.READY_FOR_DELIVERY]: ["owner", "admin"],
-  [OrderStatus.RIDER_EN_ROUTE_TO_CUSTOMER_DROPOFF]: ["rider", "admin"],
-  [OrderStatus.RIDER_ARRIVED_AT_DROPOFF]:           ["rider", "admin"],
-  [OrderStatus.DELIVERED]: ["rider", "admin"],
-  [OrderStatus.CANCELLED]: ["customer", "owner", "admin"],
+  [OrderStatus.Requested]: ["customer"],
+  [OrderStatus.Accepted]: ["owner", "admin"],
+  [OrderStatus.Rejected]: ["owner", "admin"],
+  [OrderStatus.RiderAssigned]: ["owner", "admin"],
+  [OrderStatus.PickupEnRoute]: ["rider", "admin"],
+  [OrderStatus.ArrivedPickup]: ["rider", "admin"],
+  [OrderStatus.PickedUp]: ["rider", "admin"],
+  [OrderStatus.AtLaundry]: ["rider", "owner", "admin"],
+  [OrderStatus.Washing]: ["owner", "admin"],
+  [OrderStatus.Drying]: ["owner", "admin"],
+  [OrderStatus.Ironing]: ["owner", "admin"],
+  [OrderStatus.ReadyForDelivery]: ["owner", "admin"],
+  [OrderStatus.DeliveryEnRoute]: ["rider", "admin"],
+  [OrderStatus.Delivered]: ["rider", "admin"],
+  [OrderStatus.Completed]: ["admin"],
+  [OrderStatus.Cancelled]: ["customer", "owner", "admin"],
 };
 
 /**
- * Confirms the caller is actually a party to this order (its customer, the owner of
- * its shop, or its assigned rider). Without this any logged-in user could drive
- * somebody else's order through the state machine.
+ * Whether a request has sat unanswered past the shop's accept window.
+ *
+ * Exported so the sweep and the route agree on the deadline by construction
+ * rather than by two copies of the same arithmetic.
  */
-async function assertOrderParticipant(
-  order: any,
-  user: { userId: string; role: string }
-): Promise<boolean> {
-  if (user.role === "admin") return true;
-
-  if (user.role === "customer") {
-    return order.customerId.toString() === user.userId;
-  }
-
-  if (user.role === "owner") {
-    const shop = await Shop.findOne({ _id: order.shopId, ownerId: user.userId }).select("_id");
-    return !!shop;
-  }
-
-  if (user.role === "rider") {
-    if (!order.riderId) return false;
-    const rider = await Rider.findOne({ userId: user.userId }).select("_id");
-    return !!rider && order.riderId.toString() === rider._id.toString();
-  }
-
-  return false;
+export function isAcceptWindowExpired(createdAt: Date, now: Date = new Date()): boolean {
+  return now.getTime() - createdAt.getTime() > ORDER_ACCEPT_WINDOW_SECONDS * 1000;
 }
 
 // ─── POST /api/orders — customer places order ─────────────────────────────────
@@ -140,9 +130,9 @@ router.post(
         },
         price:         estimatedPrice,
         paymentMethod: body.paymentMethod,
-        status:        OrderStatus.REQUESTED,
+        status:        OrderStatus.Requested,
         statusHistory: [
-          { status: OrderStatus.REQUESTED, changedBy: req.user!.userId, timestamp: new Date() },
+          { status: OrderStatus.Requested, changedBy: req.user!.userId, timestamp: new Date() },
         ],
       });
 
@@ -259,6 +249,18 @@ router.patch(
         return;
       }
 
+      // The owner dashboard shows an accept countdown, but until now nothing
+      // enforced it server-side — an owner could accept an hour-old request that
+      // the customer had long given up on. Checked only on the accept edge so a
+      // late Reject stays available.
+      if (newStatus === OrderStatus.Accepted && isAcceptWindowExpired(order.createdAt)) {
+        res.status(409).json({
+          success: false,
+          message: "The accept window for this order has expired",
+        });
+        return;
+      }
+
       order.status = newStatus;
       order.statusHistory.push({
         status:    newStatus,
@@ -269,7 +271,7 @@ router.patch(
       // If transition is to ACCEPTED, find and assign the nearest available rider.
       // order.riderId references the Rider model (not User), per the Order schema.
       let assignedRiderUserId: string | null = null;
-      if (newStatus === OrderStatus.ACCEPTED) {
+      if (newStatus === OrderStatus.Accepted) {
         const shop = await Shop.findById(order.shopId);
         if (shop?.location?.coordinates) {
           const rider = await Rider.findOne({
@@ -281,15 +283,20 @@ router.patch(
                   type: "Point",
                   coordinates: shop.location.coordinates,
                 },
+                // Bounded deliberately: an unbounded $near returns the nearest
+                // online rider anywhere on earth, so a Nairobi order could be
+                // assigned to a rider hours away. No rider inside the radius
+                // means the order stays Accepted and waits.
+                $maxDistance: env.RIDER_MAX_ASSIGN_DISTANCE_METERS,
               },
             },
           });
 
           if (rider) {
             order.riderId = rider._id as mongoose.Types.ObjectId;
-            order.status = OrderStatus.RIDER_ASSIGNED;
+            order.status = OrderStatus.RiderAssigned;
             order.statusHistory.push({
-              status: OrderStatus.RIDER_ASSIGNED,
+              status: OrderStatus.RiderAssigned,
               changedBy: new mongoose.Types.ObjectId(req.user!.userId),
               timestamp: new Date(),
             });
@@ -305,11 +312,12 @@ router.patch(
         }
       }
 
-      // Terminal states free the rider for the next job.
+      // Delivered and the terminal states all free the rider for the next job.
       if (
-        newStatus === OrderStatus.DELIVERED ||
-        newStatus === OrderStatus.CANCELLED ||
-        newStatus === OrderStatus.REJECTED
+        newStatus === OrderStatus.Delivered ||
+        newStatus === OrderStatus.Completed ||
+        newStatus === OrderStatus.Cancelled ||
+        newStatus === OrderStatus.Rejected
       ) {
         if (order.riderId) {
           const rider = await Rider.findById(order.riderId);

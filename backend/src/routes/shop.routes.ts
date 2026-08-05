@@ -3,7 +3,7 @@ import { z } from "zod";
 import { Shop } from "../models/Shop";
 import { Order } from "../models/Order";
 import { authenticate, authorize } from "../middleware/auth";
-import { OrderStatus } from "@laundrygo/shared";
+import { OrderStatus, isTerminalStatus } from "@laundrygo/shared";
 
 const router = Router();
 
@@ -85,13 +85,12 @@ router.get(
         "status price items createdAt paymentStatus"
       );
 
-      const delivered = orders.filter((o) => o.status === OrderStatus.DELIVERED);
-      const active = orders.filter(
-        (o) =>
-          o.status !== OrderStatus.DELIVERED &&
-          o.status !== OrderStatus.CANCELLED &&
-          o.status !== OrderStatus.REJECTED
+      // Delivered and Completed both mean the shop earned the job; only the
+      // settlement tail differs between them.
+      const delivered = orders.filter(
+        (o) => o.status === OrderStatus.Delivered || o.status === OrderStatus.Completed
       );
+      const active = orders.filter((o) => !isTerminalStatus(o.status) && o.status !== OrderStatus.Delivered);
 
       const totalEarnings = delivered.reduce((sum, o) => sum + (o.price ?? 0), 0);
       const collected = delivered

@@ -22,6 +22,16 @@ export const env = {
   JWT_SECRET:     required("JWT_SECRET"),
   JWT_EXPIRES_IN: optional("JWT_EXPIRES_IN", "7d"),
 
+  /**
+   * How far from the shop we will look for a rider to assign. Without a bound the
+   * `$near` query happily returns the nearest online rider on the planet, so an
+   * order in Nairobi could be handed to somebody in Mombasa.
+   */
+  RIDER_MAX_ASSIGN_DISTANCE_METERS: parseInt(
+    optional("RIDER_MAX_ASSIGN_DISTANCE_METERS", "10000"),
+    10
+  ),
+
   CUSTOMER_APP_URL:   optional("CUSTOMER_APP_URL", "http://localhost:5173"),
   OWNER_DASHBOARD_URL: optional("OWNER_DASHBOARD_URL", "http://localhost:5174"),
   RIDER_APP_URL:      optional("RIDER_APP_URL", "http://localhost:5175"),

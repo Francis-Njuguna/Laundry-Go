@@ -1,0 +1,18 @@
+// The tests import @laundrygo/shared (and the migration script imports it too).
+// Pointing the alias at the TypeScript sources means `npx vitest` needs no
+// prebuild step; the vitest/vite pipeline transpiles them on the fly.
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "baseUrl": ".",
+    "paths": {
+      "@laundrygo/shared": ["packages/shared/src/index.ts"]
+    }
+  },
+  "include": ["tests", "packages/shared/src", "backend/scripts", "backend/src/config"]
+}

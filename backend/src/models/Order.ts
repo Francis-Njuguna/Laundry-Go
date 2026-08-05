@@ -71,7 +71,7 @@ const OrderSchema = new Schema<IOrderDocument>(
     status: {
       type:    String,
       enum:    Object.values(OrderStatus),
-      default: OrderStatus.REQUESTED,
+      default: OrderStatus.Requested,
     },
     items: { type: [OrderItemSchema], required: true },
     pickup: {

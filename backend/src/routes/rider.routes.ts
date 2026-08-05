@@ -2,8 +2,14 @@ import { Router, Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { Rider } from "../models/Rider";
 import { Order } from "../models/Order";
+import { Payment } from "../models/Payment";
 import { authenticate, authorize } from "../middleware/auth";
-import { OrderStatus, isValidTransition } from "@laundrygo/shared";
+import {
+  OrderStatus,
+  isValidTransition,
+  RIDER_ALLOWED_STATUSES,
+  DROPOFF_LEG_STATUSES,
+} from "@laundrygo/shared";
 import {
   emitOrderStatusUpdate,
   setRiderActiveOrder,
@@ -13,25 +19,6 @@ import { notifyOrderStatus } from "../services/notifications";
 import mongoose from "mongoose";
 
 const router = Router();
-
-/** Statuses a rider is permitted to set on their own job. */
-const RIDER_ALLOWED_STATUSES: OrderStatus[] = [
-  OrderStatus.RIDER_EN_ROUTE_TO_CUSTOMER,
-  OrderStatus.RIDER_ARRIVED_AT_CUSTOMER,
-  OrderStatus.PICKED_UP,
-  OrderStatus.IN_TRANSIT_TO_SHOP,
-  OrderStatus.DROPPED_AT_SHOP,
-  OrderStatus.RIDER_EN_ROUTE_TO_CUSTOMER_DROPOFF,
-  OrderStatus.RIDER_ARRIVED_AT_DROPOFF,
-  OrderStatus.DELIVERED,
-];
-
-/** Statuses on the shop→customer return leg: proof photos here are delivery proof. */
-const DROPOFF_LEG_STATUSES: OrderStatus[] = [
-  OrderStatus.RIDER_EN_ROUTE_TO_CUSTOMER_DROPOFF,
-  OrderStatus.RIDER_ARRIVED_AT_DROPOFF,
-  OrderStatus.DELIVERED,
-];
 
 router.get("/me", authenticate, authorize("rider"), async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -85,16 +72,16 @@ router.post("/jobs/:orderId/decline", authenticate, authorize("rider"), async (r
       res.status(403).json({ success: false, message: "Order is not assigned to you" });
       return;
     }
-    if (order.status !== OrderStatus.RIDER_ASSIGNED) {
+    if (order.status !== OrderStatus.RiderAssigned) {
       res.status(400).json({ success: false, message: "Job already in progress, cannot decline" });
       return;
     }
 
     // Release the rider and try to hand the order to the next-nearest one.
     order.riderId = undefined;
-    order.status = OrderStatus.ACCEPTED;
+    order.status = OrderStatus.Accepted;
     order.statusHistory.push({
-      status: OrderStatus.ACCEPTED,
+      status: OrderStatus.Accepted,
       changedBy: new mongoose.Types.ObjectId(req.user!.userId),
       timestamp: new Date(),
     });
@@ -164,22 +151,52 @@ router.patch("/jobs/:orderId/status", authenticate, authorize("rider"), async (r
 
     // Starting a leg marks the job active so GPS reaches the customer's map;
     // delivering it frees the rider for the next assignment.
-    if (status === OrderStatus.RIDER_EN_ROUTE_TO_CUSTOMER) {
+    if (status === OrderStatus.PickupEnRoute) {
       await setRiderActiveOrder(rider.userId.toString(), order._id.toString());
     }
 
-    if (status === OrderStatus.DELIVERED) {
+    let settledCashOnThisTap = false;
+    if (status === OrderStatus.Delivered) {
       // Cash orders settle on delivery.
-      if (order.paymentMethod === "cash") order.paymentStatus = "paid";
+      if (order.paymentMethod === "cash" && order.paymentStatus === "pending") {
+        order.paymentStatus = "paid";
+        settledCashOnThisTap = true;
+      }
       rider.activeOrderId = null as any;
       await rider.save();
       await clearRiderActiveOrder(rider.userId.toString());
     }
 
+    // Delivered → Completed is gated on settlement, not on the rider's tap: cash
+    // closes here, card/mobile-money closes when the provider marks the payment
+    // paid. Anything unsettled stays at Delivered.
+    if (order.status === OrderStatus.Delivered && order.paymentStatus === "paid") {
+      order.status = OrderStatus.Completed;
+      order.statusHistory.push({
+        status: OrderStatus.Completed,
+        changedBy: new mongoose.Types.ObjectId(req.user!.userId),
+        timestamp: new Date(),
+      });
+    }
+
     await order.save();
 
-    emitOrderStatusUpdate(order._id.toString(), status, order.shopId.toString());
-    void notifyOrderStatus(order, status);
+    // Cash taken on the doorstep still needs a Payment row, or the money exists in
+    // paymentStatus only and /payments/order/:id returns null for a paid order.
+    // This used to be written by /payments/cash-confirm, which now (correctly)
+    // refuses an order it can see is already settled — so it is recorded here, at
+    // the point the cash actually changes hands.
+    if (settledCashOnThisTap) {
+      await Payment.create({
+        orderId: order._id,
+        amount: order.price,
+        method: order.paymentMethod,
+        status: "paid",
+      });
+    }
+
+    emitOrderStatusUpdate(order._id.toString(), order.status, order.shopId.toString());
+    void notifyOrderStatus(order, order.status);
 
     res.json({ success: true, data: order });
   } catch (err) { next(err); }
@@ -191,7 +208,10 @@ router.get("/me/earnings", authenticate, authorize("rider"), async (req: Request
     const rider = await Rider.findOne({ userId: req.user!.userId });
     if (!rider) { res.status(404).json({ success: false, message: "Rider profile not found" }); return; }
 
-    const delivered = await Order.find({ riderId: rider._id, status: OrderStatus.DELIVERED })
+    const delivered = await Order.find({
+      riderId: rider._id,
+      status: { $in: [OrderStatus.Delivered, OrderStatus.Completed] },
+    })
       .select("price createdAt")
       .sort({ createdAt: -1 });
 

@@ -155,7 +155,7 @@ export default function ActiveJob({
               value={proofPhoto}
               onChange={setProofPhoto}
               label={
-                leg.nextStatus === OrderStatus.DELIVERED
+                leg.nextStatus === OrderStatus.Delivered
                   ? "Photo of the delivered order"
                   : "Photo of the collected garments"
               }
@@ -187,7 +187,7 @@ export default function ActiveJob({
             {leg.actionLabel}
           </Button>
 
-          {status === OrderStatus.RIDER_ASSIGNED && (
+          {status === OrderStatus.RiderAssigned && (
             <button
               onClick={decline}
               disabled={submitting}

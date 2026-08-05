@@ -103,12 +103,12 @@ export default function OrderTracking() {
     
     // Group active status indexes
     const stages = [
-      { id: "requested", label: "Requested", status: OrderStatus.REQUESTED },
-      { id: "accepted", label: "Shop Accepted", status: OrderStatus.ACCEPTED },
-      { id: "rider", label: "Rider Assigned", status: OrderStatus.RIDER_ASSIGNED },
-      { id: "washing", label: "Washing & Drying", status: OrderStatus.WASHING },
-      { id: "ready", label: "Ready for Delivery", status: OrderStatus.READY_FOR_DELIVERY },
-      { id: "delivered", label: "Delivered", status: OrderStatus.DELIVERED }
+      { id: "requested", label: "Requested", status: OrderStatus.Requested },
+      { id: "accepted", label: "Shop Accepted", status: OrderStatus.Accepted },
+      { id: "rider", label: "Rider Assigned", status: OrderStatus.RiderAssigned },
+      { id: "washing", label: "Washing & Drying", status: OrderStatus.Washing },
+      { id: "ready", label: "Ready for Delivery", status: OrderStatus.ReadyForDelivery },
+      { id: "delivered", label: "Delivered", status: OrderStatus.Delivered }
     ];
 
     const currentStatus = order.status;
@@ -120,33 +120,39 @@ export default function OrderTracking() {
       
       // Fine-tune logic for grouped states
       if (stage.id === "washing" && (
-        historyStatuses.includes(OrderStatus.WASHING) || 
-        historyStatuses.includes(OrderStatus.DRYING) ||
-        historyStatuses.includes(OrderStatus.IRONING)
+        historyStatuses.includes(OrderStatus.Washing) ||
+        historyStatuses.includes(OrderStatus.Drying) ||
+        historyStatuses.includes(OrderStatus.Ironing)
       )) {
         isCompleted = true;
       }
-      
+
       if (stage.id === "rider" && (
-        historyStatuses.includes(OrderStatus.RIDER_ASSIGNED) ||
-        historyStatuses.includes(OrderStatus.RIDER_EN_ROUTE_TO_CUSTOMER) ||
-        historyStatuses.includes(OrderStatus.PICKED_UP) ||
-        historyStatuses.includes(OrderStatus.IN_TRANSIT_TO_SHOP)
+        historyStatuses.includes(OrderStatus.RiderAssigned) ||
+        historyStatuses.includes(OrderStatus.PickupEnRoute) ||
+        historyStatuses.includes(OrderStatus.ArrivedPickup) ||
+        historyStatuses.includes(OrderStatus.PickedUp)
       )) {
         isCompleted = true;
       }
 
       if (stage.id === "ready" && (
-        historyStatuses.includes(OrderStatus.READY_FOR_DELIVERY) ||
-        historyStatuses.includes(OrderStatus.RIDER_EN_ROUTE_TO_CUSTOMER_DROPOFF)
+        historyStatuses.includes(OrderStatus.ReadyForDelivery) ||
+        historyStatuses.includes(OrderStatus.DeliveryEnRoute)
       )) {
+        isCompleted = true;
+      }
+
+      // Delivered lights up on Completed too — settlement is not a tracking step
+      // the customer needs to see as a separate node.
+      if (stage.id === "delivered" && historyStatuses.includes(OrderStatus.Completed)) {
         isCompleted = true;
       }
 
       return {
         ...stage,
         isCompleted,
-        isActive: isActive || (stage.id === "washing" && [OrderStatus.WASHING, OrderStatus.DRYING, OrderStatus.IRONING].includes(currentStatus))
+        isActive: isActive || (stage.id === "washing" && [OrderStatus.Washing, OrderStatus.Drying, OrderStatus.Ironing].includes(currentStatus))
       };
     });
   };
@@ -175,7 +181,7 @@ export default function OrderTracking() {
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-2xl font-bold text-gray-900">Track Order #{order._id.substring(18)}</h1>
-            <Badge color={order.status === OrderStatus.DELIVERED ? "green" : "blue"}>
+            <Badge color={order.status === OrderStatus.Delivered || order.status === OrderStatus.Completed ? "green" : "blue"}>
               {ORDER_STATUS_LABELS[order.status as OrderStatus]}
             </Badge>
           </div>
@@ -183,7 +189,7 @@ export default function OrderTracking() {
         </div>
         <div className="flex gap-2">
           <Link to="/" className="text-sm px-4 py-2 border rounded-xl hover:bg-gray-50">Back to Home</Link>
-          {order.status === OrderStatus.DELIVERED && !reviewSubmitted && (
+          {(order.status === OrderStatus.Delivered || order.status === OrderStatus.Completed) && !reviewSubmitted && (
             <Button onClick={() => setShowReview(true)}>Review Order</Button>
           )}
         </div>

@@ -8,10 +8,10 @@ import {
 
 /** Statuses the shop floor is responsible for, in the order they happen. */
 const SHOP_STAGES: OrderStatus[] = [
-  OrderStatus.WASHING,
-  OrderStatus.DRYING,
-  OrderStatus.IRONING,
-  OrderStatus.READY_FOR_DELIVERY,
+  OrderStatus.Washing,
+  OrderStatus.Drying,
+  OrderStatus.Ironing,
+  OrderStatus.ReadyForDelivery,
 ];
 
 interface GarmentStageControlsProps {
@@ -71,7 +71,7 @@ export function GarmentStageControls({ status, busy, onAdvance }: GarmentStageCo
         </Button>
       ) : (
         <p className="text-xs text-gray-500 text-center py-1">
-          {status === OrderStatus.READY_FOR_DELIVERY
+          {status === OrderStatus.ReadyForDelivery
             ? "Waiting for the rider to collect."
             : "No shop action needed at this stage."}
         </p>

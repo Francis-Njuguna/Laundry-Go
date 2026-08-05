@@ -13,7 +13,9 @@
     "dev:owner": "npm run dev --workspace owner-dashboard",
     "dev:rider": "npm run dev --workspace rider-app",
     "seed": "npm run seed --workspace backend",
-    "build:all": "npm run build --workspaces --if-present"
+    "build:all": "npm run build --workspaces --if-present",
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "devDependencies": {
     "typescript": "^5.4.5"
