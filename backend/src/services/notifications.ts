@@ -61,6 +61,38 @@ export async function sendPush(userId: string, title: string, body: string): Pro
 }
 
 /**
+ * Sends the delivery code to the customer.
+ *
+ * Separate from notifyOrderStatus because this is the one message whose *content* is
+ * a secret: it must go to the customer's own phone/device and nowhere else. Never
+ * log the code — a console.log here would defeat the gate on any host with log
+ * access. Non-fatal like every other notification: a send failure must not roll back
+ * the status transition.
+ */
+export async function notifyDeliveryOtp(order: any, code: string): Promise<void> {
+  try {
+    const shortId = order._id.toString().slice(-6);
+    const body =
+      `LaundryGo order #${shortId}: your delivery code is ${code}. ` +
+      `Give it to the rider only when you have your laundry.`;
+
+    const customerId =
+      typeof order.customerId === "object" && order.customerId?._id
+        ? order.customerId._id.toString()
+        : order.customerId.toString();
+
+    await sendPush(customerId, "Your delivery code", body);
+
+    const customer = await User.findById(customerId).select("phone");
+    if (customer?.phone) {
+      await sendSms({ to: customer.phone, body });
+    }
+  } catch (err) {
+    console.error("notifyDeliveryOtp failed", err);
+  }
+}
+
+/**
  * Notifies the order's customer that its status changed.
  * Never throws: notification failure must not roll back a status transition.
  */

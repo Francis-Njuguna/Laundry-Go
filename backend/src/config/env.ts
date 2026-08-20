@@ -37,4 +37,13 @@ export const env = {
   RIDER_APP_URL:      optional("RIDER_APP_URL", "http://localhost:5175"),
 
   STRIPE_SECRET_KEY:   optional("STRIPE_SECRET_KEY"),
+
+  /**
+   * Enforce the delivery OTP gate. Defaults **off** because the code is delivered
+   * by SMS and services/notifications.ts is still a console.log seam — switching
+   * this on before a real SMS provider is wired up would make every delivery
+   * unmarkable, since the customer never receives a code to give the rider.
+   * See DECISIONS.md section 8.
+   */
+  DELIVERY_OTP_REQUIRED: optional("DELIVERY_OTP_REQUIRED", "false") === "true",
 };

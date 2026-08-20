@@ -9,13 +9,16 @@ import {
   isValidTransition,
   RIDER_ALLOWED_STATUSES,
   DROPOFF_LEG_STATUSES,
+  DELIVERY_OTP_FAILURE_MESSAGES,
 } from "@laundrygo/shared";
 import {
   emitOrderStatusUpdate,
   setRiderActiveOrder,
   clearRiderActiveOrder,
 } from "../socket/socketHandler";
-import { notifyOrderStatus } from "../services/notifications";
+import { notifyOrderStatus, notifyDeliveryOtp } from "../services/notifications";
+import { issueDeliveryOtp, verifyDeliveryOtp } from "../services/deliveryOtp";
+import { env } from "../config/env";
 import mongoose from "mongoose";
 
 const router = Router();
@@ -108,7 +111,11 @@ router.patch("/jobs/:orderId/status", authenticate, authorize("rider"), async (r
     const rider = await Rider.findOne({ userId: req.user!.userId });
     if (!rider) { res.status(404).json({ success: false, message: "Rider profile not found" }); return; }
 
-    const order = await Order.findById(req.params.orderId);
+    // deliveryOtp is select:false on the schema, so it must be asked for explicitly.
+    // Selected on the original query rather than re-fetched into a second document:
+    // the handler mutates and saves `order` below, and a second instance holding the
+    // OTP would be clobbered by that save.
+    const order = await Order.findById(req.params.orderId).select("+deliveryOtp");
     if (!order) { res.status(404).json({ success: false, message: "Order not found" }); return; }
 
     // A rider may only touch the job actually assigned to them.
@@ -129,6 +136,46 @@ router.patch("/jobs/:orderId/status", authenticate, authorize("rider"), async (r
         message: `Invalid transition: ${order.status} → ${status}`,
       });
       return;
+    }
+
+    // ── Delivery OTP gate ────────────────────────────────────────────────────
+    // Issued when the delivery leg starts, verified when the rider claims to have
+    // handed the laundry over. Delivered is the moment cash is declared collected,
+    // so it is the transition that needs evidence behind it. See DECISIONS.md §8.
+    if (status === OrderStatus.DeliveryEnRoute) {
+      const { code, state } = issueDeliveryOtp();
+      // Re-issue on every entry into the leg: a reassigned rider or a resent code
+      // must invalidate the previous one.
+      order.deliveryOtp = state;
+      // The plaintext leaves this function only via the customer's SMS/push. It is
+      // never persisted and never returned in the response.
+      void notifyDeliveryOtp(order, code);
+    }
+
+    if (status === OrderStatus.Delivered) {
+      const result = verifyDeliveryOtp(order.deliveryOtp, proofOtp);
+
+      // A failed attempt must be persisted or the attempt limit is decorative.
+      if (result.state) order.deliveryOtp = result.state;
+
+      if (!result.ok) {
+        if (env.DELIVERY_OTP_REQUIRED) {
+          await order.save();
+          res.status(403).json({
+            success: false,
+            message: DELIVERY_OTP_FAILURE_MESSAGES[result.reason],
+            data: { otpFailure: result.reason },
+          });
+          return;
+        }
+        // Gate switched off (the default until SMS is wired up — see env.ts): the
+        // failure is recorded but not enforced, so deliveries stay markable rather
+        // than every one becoming stuck.
+        console.warn(
+          `⚠️  delivery OTP ${result.reason} on order ${order._id} — not enforced ` +
+            `because DELIVERY_OTP_REQUIRED is false`
+        );
+      }
     }
 
     order.status = status;
@@ -212,26 +259,38 @@ router.get("/me/earnings", authenticate, authorize("rider"), async (req: Request
       riderId: rider._id,
       status: { $in: [OrderStatus.Delivered, OrderStatus.Completed] },
     })
-      .select("price createdAt")
+      .select("price pricing createdAt")
       .sort({ createdAt: -1 });
 
-    // Flat per-delivery commission model to start.
-    const RIDER_FEE_PER_JOB = 100;
+    // Pay is per-order and distance-based, read from the figure frozen onto the
+    // order at creation (order.pricing.riderPayout) rather than recomputed — a later
+    // change to the rate table must not alter what an already-delivered job earned.
+    //
+    // This replaced a flat `RIDER_FEE_PER_JOB = 100`, under which a 15km pickup paid
+    // exactly the same as a 1km one. Orders predating the ledger have no `pricing`
+    // subdocument, so they fall back to that historical flat fee — which is what
+    // those riders were actually told they'd earn.
+    const LEGACY_FLAT_FEE_KES = 100;
+    const payFor = (o: any): number => o.pricing?.riderPayout ?? LEGACY_FLAT_FEE_KES;
+
     const totalJobs = delivered.length;
-    const totalEarnings = totalJobs * RIDER_FEE_PER_JOB;
+    const totalEarnings = delivered.reduce((sum: number, o: any) => sum + payFor(o), 0);
 
     const startOfDay = new Date();
     startOfDay.setHours(0, 0, 0, 0);
-    const todayJobs = delivered.filter((o: any) => o.createdAt >= startOfDay).length;
+    const todayOrders = delivered.filter((o: any) => o.createdAt >= startOfDay);
+    const todayEarnings = todayOrders.reduce((sum: number, o: any) => sum + payFor(o), 0);
 
     res.json({
       success: true,
       data: {
         totalJobs,
         totalEarnings,
-        todayJobs,
-        todayEarnings: todayJobs * RIDER_FEE_PER_JOB,
-        feePerJob: RIDER_FEE_PER_JOB,
+        todayJobs: todayOrders.length,
+        todayEarnings,
+        // Pay varies by distance now, so a single "fee per job" no longer exists.
+        // An average is reported instead; clients showing a flat rate must stop.
+        avgPerJob: totalJobs > 0 ? Math.round(totalEarnings / totalJobs) : 0,
       },
     });
   } catch (err) { next(err); }

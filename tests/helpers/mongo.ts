@@ -10,7 +10,14 @@ import mongoose from "mongoose";
 let server: MongoMemoryServer | null = null;
 
 export async function connectMemoryMongo(): Promise<typeof mongoose> {
-  server = await MongoMemoryServer.create();
+  server = await MongoMemoryServer.create({
+    // mongodb-memory-server defaults to a 10s startup budget. With three integration
+    // files each booting their own mongod, that is marginal on a cold or loaded
+    // machine and the suite fails intermittently with "Instance failed to start
+    // within 10000ms" — the tests then report as *skipped*, because the abort happens
+    // in beforeAll. Raising the budget removes a flake that looks like a real bug.
+    instance: { launchTimeout: 60_000 },
+  });
   return mongoose.connect(server.getUri("laundrygo-test"));
 }
 

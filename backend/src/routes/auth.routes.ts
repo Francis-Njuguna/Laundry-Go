@@ -4,6 +4,7 @@ import { User } from "../models/User";
 import { Rider } from "../models/Rider";
 import { signToken } from "../utils/jwt";
 import { authenticate } from "../middleware/auth";
+import { loginLimiter, registerLimiter } from "../middleware/rateLimit";
 
 const router = Router();
 
@@ -25,6 +26,7 @@ const LoginSchema = z.object({
 // ─── POST /api/auth/register ─────────────────────────────────────────────────
 router.post(
   "/register",
+  registerLimiter,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const body = RegisterSchema.parse(req.body);
@@ -80,6 +82,7 @@ router.post(
 // ─── POST /api/auth/login ────────────────────────────────────────────────────
 router.post(
   "/login",
+  loginLimiter,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const body = LoginSchema.parse(req.body);

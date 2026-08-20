@@ -1,6 +1,11 @@
 // The tests import @laundrygo/shared (and the migration script imports it too).
 // Pointing the alias at the TypeScript sources means `npx vitest` needs no
 // prebuild step; the vitest/vite pipeline transpiles them on the fly.
+//
+// `include` must list every backend path a test reaches into, or `tsc -p` on this
+// config reports the test file as "not found in the program" even though vitest runs
+// it fine. services/models/routes are here because the OTP and order-pricing suites
+// import them directly.
 {
   "compilerOptions": {
     "target": "ES2020",
@@ -14,5 +19,13 @@
       "@laundrygo/shared": ["packages/shared/src/index.ts"]
     }
   },
-  "include": ["tests", "packages/shared/src", "backend/scripts", "backend/src/config"]
+  "include": [
+    "tests",
+    "packages/shared/src",
+    "backend/scripts",
+    "backend/src/config",
+    "backend/src/services",
+    "backend/src/models",
+    "backend/src/routes"
+  ]
 }

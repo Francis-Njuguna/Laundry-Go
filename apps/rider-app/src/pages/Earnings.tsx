@@ -7,7 +7,7 @@ interface EarningsData {
   totalEarnings: number;
   todayJobs: number;
   todayEarnings: number;
-  feePerJob: number;
+  avgPerJob: number;
 }
 
 export default function Earnings() {
@@ -69,10 +69,11 @@ export default function Earnings() {
 
       <Card className="p-4">
         <p className="text-sm text-gray-600">
-          You earn a flat{" "}
-          <span className="font-semibold text-gray-900">KES {data.feePerJob}</span> per
-          completed delivery. Cash you collect at the door belongs to the shop — hand it
-          over when you next drop off.
+          You earn a base fee plus a per-kilometre rate on every completed delivery, so
+          longer trips pay more. You've averaged{" "}
+          <span className="font-semibold text-gray-900">KES {data.avgPerJob}</span> per
+          delivery. Cash you collect at the door is not yours to keep — hand it over
+          when you next drop off.
         </p>
       </Card>
     </div>

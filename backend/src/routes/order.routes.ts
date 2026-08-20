@@ -8,6 +8,9 @@ import {
   OrderStatus,
   isValidTransition,
   ORDER_ACCEPT_WINDOW_SECONDS,
+  isPaymentMethodEnabled,
+  billableDistanceKm,
+  computeOrderPricing,
 } from "@laundrygo/shared";
 import { env } from "../config/env";
 import { Rider } from "../models/Rider";
@@ -49,7 +52,17 @@ const CreateOrderSchema = z.object({
     address:  z.string(),
     location: GeoPointSchema,
   }),
-  paymentMethod: z.enum(["card", "mobile_money", "cash"]).default("cash"),
+  // Only methods that can actually settle are accepted. The schema-level enum still
+  // recognises card/mobile_money for historical orders, but offering them today
+  // creates an order that can never reach Completed — nothing can mark a card or
+  // mobile-money payment paid. See DECISIONS.md section 10.
+  paymentMethod: z
+    .enum(["card", "mobile_money", "cash"])
+    .default("cash")
+    .refine(isPaymentMethodEnabled, {
+      message:
+        "That payment method is not available yet. Please choose cash on delivery.",
+    }),
 });
 
 /**
@@ -104,13 +117,36 @@ router.post(
         return;
       }
 
-      // Basic price estimation: sum of (item qty × first matching service price) or flat rate
-      const estimatedPrice = body.items.reduce((sum, item) => {
+      // Laundry subtotal: sum of (item qty × first matching service price).
+      const laundryPrice = body.items.reduce((sum, item) => {
         const svc = shop.services.find(
           (s) => s.name.toLowerCase() === item.type.toLowerCase()
         );
         return sum + (svc ? svc.price * item.qty : 0);
       }, 0);
+
+      // The commission tier is a function of the shop's lifetime completed orders,
+      // and the resulting rate is frozen onto this order. Crossing a tier boundary
+      // later must not re-rate work already done, so this count is read once here
+      // and never recomputed for this order.
+      const shopCompletedOrderCount = await Order.countDocuments({
+        shopId: body.shopId,
+        status: OrderStatus.Completed,
+      });
+
+      // Distance is derived server-side from the two GeoJSON points rather than
+      // taken from the request: the delivery fee is money, and a client-supplied
+      // distance could be forged to 0.
+      const distanceKm = billableDistanceKm(
+        body.pickup.location.coordinates,
+        body.dropoff.location.coordinates
+      );
+
+      const { total, ...ledger } = computeOrderPricing({
+        laundryPrice,
+        distanceKm,
+        shopCompletedOrderCount,
+      });
 
       const order = await Order.create({
         customerId:    req.user!.userId,
@@ -128,7 +164,11 @@ router.post(
           address:  body.dropoff.address,
           location: { type: "Point", coordinates: body.dropoff.location.coordinates },
         },
-        price:         estimatedPrice,
+        // `price` is what the customer owes and the rider collects; `pricing` is the
+        // frozen breakdown of how that total splits. `total` is destructured out
+        // above rather than stored twice.
+        price:         total,
+        pricing:       ledger,
         paymentMethod: body.paymentMethod,
         status:        OrderStatus.Requested,
         statusHistory: [

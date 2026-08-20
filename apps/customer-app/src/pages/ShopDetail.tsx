@@ -2,6 +2,13 @@ import React, { useState, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import api from "../api/axios";
 import { Button, Input, Card, CardHeader, CardTitle, Spinner, Badge } from "@laundrygo/ui";
+import {
+  ENABLED_PAYMENT_METHODS,
+  PAYMENT_METHOD_LABELS,
+  billableDistanceKm,
+  deliveryFeeFor,
+  type PaymentMethod,
+} from "@laundrygo/shared";
 
 export default function ShopDetail() {
   const { id } = useParams<{ id: string }>();
@@ -20,7 +27,7 @@ export default function ShopDetail() {
   const [dropoffAddress, setDropoffAddress] = useState("10 Ngong Lane, Nairobi");
   const [dropoffLng, setDropoffLng] = useState(36.7845);
   const [dropoffLat, setDropoffLat] = useState(-1.2965);
-  const [paymentMethod, setPaymentMethod] = useState<"card" | "mobile_money" | "cash">("cash");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(ENABLED_PAYMENT_METHODS[0]);
   const [submitLoading, setSubmitLoading] = useState(false);
 
   useEffect(() => {
@@ -64,13 +71,23 @@ export default function ShopDetail() {
     });
   };
 
-  const calculateTotal = () => {
+  const calculateLaundryTotal = () => {
     if (!shop) return 0;
     return Object.entries(cart).reduce((sum, [svcName, item]) => {
       const svc = shop.services.find((s: any) => s.name === svcName);
       return sum + (svc ? svc.price * item.qty : 0);
     }, 0);
   };
+
+  // Quoted with the same shared helpers the server uses at order creation, so the
+  // figure shown here is what the rider will actually collect. Showing laundry alone
+  // meant the customer agreed to one number and was charged a larger one.
+  const estimatedDistanceKm = billableDistanceKm(
+    [pickupLng, pickupLat],
+    [dropoffLng, dropoffLat]
+  );
+  const estimatedDeliveryFee = deliveryFeeFor(estimatedDistanceKm);
+  const calculateTotal = () => calculateLaundryTotal() + estimatedDeliveryFee;
 
   const handleCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -217,6 +234,20 @@ export default function ShopDetail() {
                   })}
                 </div>
 
+                <div className="flex justify-between items-center text-sm text-gray-600 border-t pt-3 mt-2">
+                  <span>Laundry</span>
+                  <span>KES {calculateLaundryTotal()}</span>
+                </div>
+                <div className="flex justify-between items-center text-sm text-gray-600">
+                  <span>
+                    Delivery
+                    <span className="text-gray-400 text-xs ml-1">
+                      ~{estimatedDistanceKm.toFixed(1)} km
+                    </span>
+                  </span>
+                  <span>KES {estimatedDeliveryFee}</span>
+                </div>
+
                 <div className="flex justify-between items-center font-bold text-gray-950 border-t pt-3 mt-2 text-base">
                   <span>Total Est.</span>
                   <span>KES {calculateTotal()}</span>
@@ -271,10 +302,22 @@ export default function ShopDetail() {
                       value={paymentMethod}
                       onChange={(e: any) => setPaymentMethod(e.target.value)}
                     >
-                      <option value="cash">Cash on Delivery</option>
-                      <option value="mobile_money">Mobile Money (M-Pesa)</option>
-                      <option value="card">Credit/Debit Card</option>
+                      {/* Only methods that can actually settle are offered. Listing
+                          M-Pesa or card here produced orders that could never reach
+                          Completed, since no provider is integrated to mark them
+                          paid. Driven by the shared list so this cannot drift from
+                          the server's validation. */}
+                      {ENABLED_PAYMENT_METHODS.map((m) => (
+                        <option key={m} value={m}>
+                          {PAYMENT_METHOD_LABELS[m]}
+                        </option>
+                      ))}
                     </select>
+                    {ENABLED_PAYMENT_METHODS.length === 1 && (
+                      <p className="text-xs text-gray-500">
+                        Card and M-Pesa payments are coming soon.
+                      </p>
+                    )}
                   </div>
                 </div>
 
