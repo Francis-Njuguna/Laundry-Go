@@ -24,6 +24,7 @@ process.env.MONGODB_URI ??= "mongodb://127.0.0.1:27017/laundrygo-test";
 process.env.JWT_SECRET ??= "test-secret-not-used-in-production";
 
 const { default: riderRouter } = await import("../../backend/src/routes/rider.routes");
+const { default: orderRouter } = await import("../../backend/src/routes/order.routes");
 const { Order } = await import("../../backend/src/models/Order");
 const { Shop } = await import("../../backend/src/models/Shop");
 const { User } = await import("../../backend/src/models/User");
@@ -31,6 +32,7 @@ const { Rider } = await import("../../backend/src/models/Rider");
 const { signToken } = await import("../../backend/src/utils/jwt");
 const { env } = await import("../../backend/src/config/env");
 const { hashDeliveryOtp } = await import("../../backend/src/services/deliveryOtp");
+const { errorHandler } = await import("../../backend/src/middleware/errorHandler");
 
 const CBD: [number, number] = [36.8219, -1.2921];
 
@@ -43,6 +45,13 @@ beforeAll(async () => {
   app = express();
   app.use(express.json());
   app.use("/api/riders", riderRouter);
+  // The owner override lives on the order router; the gate it lifts lives on the
+  // rider router, so proving the hatch works end to end needs both mounted.
+  app.use("/api/orders", orderRouter);
+  // Production mounts this after the routers (backend/src/index.ts), and it is what
+  // turns a ZodError into a 400. Without it a validation failure surfaces as Express's
+  // default 500 and the test would be asserting against the wrong wiring.
+  app.use(errorHandler);
   await new Promise<void>((resolve) => {
     server = app.listen(0, () => resolve());
   });
@@ -104,7 +113,8 @@ async function seedOnDeliveryLeg() {
   });
 
   const token = signToken({ userId: String(riderUser._id), role: "rider" });
-  return { order, token, rider };
+  const ownerToken = signToken({ userId: String(owner._id), role: "owner" });
+  return { order, token, ownerToken, rider, owner, shop };
 }
 
 function patchStatus(
@@ -175,6 +185,47 @@ describe("issuing the code", () => {
     const second = await readOtp(order._id);
 
     expect(second!.hash).not.toBe(first!.hash);
+  });
+  it("never writes the code to the logs", async () => {
+    // notifyDeliveryOtp promises not to log the code, but it delegates to sendSms,
+    // whose unconfigured-provider path logs the whole message body — which printed
+    // every OTP in plaintext to the backend console until sensitive:true was added.
+    const { order, token } = await seedOnDeliveryLeg();
+
+    const lines: string[] = [];
+    const origLog = console.log;
+    const origWarn = console.warn;
+    console.log = (...a: unknown[]) => { lines.push(a.join(" ")); };
+    console.warn = (...a: unknown[]) => { lines.push(a.join(" ")); };
+    try {
+      await patchStatus(String(order._id), token, {
+        status: OrderStatus.DeliveryEnRoute,
+      });
+      // Give the fire-and-forget notification a tick to run.
+      await new Promise((r) => setTimeout(r, 50));
+    } finally {
+      console.log = origLog;
+      console.warn = origWarn;
+    }
+
+    const output = lines.join("\n");
+    const notified = output
+      .split("\n")
+      .filter((l) => l.includes("delivery code") || l.includes("[sms:") || l.includes("[push:"));
+
+    // Hash every 6-digit run in the notification output and compare against the stored
+    // hash. A blanket /\b\d{6}\b/ ban is wrong here: the log line carries the order's
+    // short id, a 6-char hex slice that is all-digits often enough to fail at random —
+    // it flagged the order number, not a leak. This asserts the actual property: no
+    // logged number is *the code*.
+    const stored = await readOtp(order._id);
+    for (const line of notified) {
+      for (const candidate of line.match(/\d{6}/g) ?? []) {
+        expect(hashDeliveryOtp(candidate)).not.toBe(stored!.hash);
+      }
+    }
+    // And it must have actually tried to notify, or this test proves nothing.
+    expect(notified.length).toBeGreaterThan(0);
   });
 });
 
@@ -310,5 +361,101 @@ describe("when DELIVERY_OTP_REQUIRED is off (the default)", () => {
 
     const otp = await readOtp(order._id);
     expect(otp!.attempts).toBe(1);
+  });
+});
+
+/**
+ * The owner override — DECISIONS.md section 14. This is the escape hatch for a customer
+ * who cannot produce a code, and the reason the gate can be switched on at all without
+ * stranding riders holding goods.
+ */
+describe("owner override", () => {
+  const REASON = "Customer phone unreachable; handed to spouse at the gate";
+
+  function override(orderId: string, token: string, body: Record<string, unknown>) {
+    return fetch(`${baseUrl}/api/orders/${orderId}/otp-override`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+    });
+  }
+
+  beforeEach(() => {
+    env.DELIVERY_OTP_REQUIRED = true;
+  });
+
+  it("lets the rider deliver with no code once the owner authorises it", async () => {
+    const { order, token, ownerToken } = await seedOnDeliveryLeg();
+    await patchStatus(String(order._id), token, { status: OrderStatus.DeliveryEnRoute });
+
+    // Without the override this is a 403 — proven by the enforcement suite above.
+    const blocked = await patchStatus(String(order._id), token, {
+      status: OrderStatus.Delivered,
+    });
+    expect(blocked.status).toBe(403);
+
+    const res = await override(String(order._id), ownerToken, { reason: REASON });
+    expect(res.status).toBe(200);
+
+    const delivered = await patchStatus(String(order._id), token, {
+      status: OrderStatus.Delivered,
+    });
+    expect(delivered.status).toBe(200);
+  });
+
+  it("records who authorised it and why", async () => {
+    const { order, token, ownerToken, owner } = await seedOnDeliveryLeg();
+    await patchStatus(String(order._id), token, { status: OrderStatus.DeliveryEnRoute });
+
+    await override(String(order._id), ownerToken, { reason: REASON });
+
+    const otp = (await readOtp(order._id)) as any;
+    expect(String(otp.overriddenBy)).toBe(String(owner._id));
+    expect(otp.overrideReason).toBe(REASON);
+  });
+
+  it("refuses a reason too short to be an audit trail", async () => {
+    const { order, token, ownerToken } = await seedOnDeliveryLeg();
+    await patchStatus(String(order._id), token, { status: OrderStatus.DeliveryEnRoute });
+
+    const res = await override(String(order._id), ownerToken, { reason: "ok" });
+    expect(res.status).toBe(400);
+
+    // And the gate must still be shut.
+    const blocked = await patchStatus(String(order._id), token, {
+      status: OrderStatus.Delivered,
+    });
+    expect(blocked.status).toBe(403);
+  });
+
+  it("refuses a rider trying to lift the gate on themselves", async () => {
+    // The whole point of the gate is that the rider cannot self-certify delivery. If a
+    // rider token could override, the feature would be theatre.
+    const { order, token } = await seedOnDeliveryLeg();
+    await patchStatus(String(order._id), token, { status: OrderStatus.DeliveryEnRoute });
+
+    const res = await override(String(order._id), token, { reason: REASON });
+    expect(res.status).toBe(403);
+  });
+
+  it("refuses an owner from a different shop", async () => {
+    const mine = await seedOnDeliveryLeg();
+    const theirs = await seedOnDeliveryLeg();
+    await patchStatus(String(mine.order._id), mine.token, {
+      status: OrderStatus.DeliveryEnRoute,
+    });
+
+    // A valid owner token, but not for this order's shop.
+    const res = await override(String(mine.order._id), theirs.ownerToken, { reason: REASON });
+    expect(res.status).toBe(403);
+  });
+
+  it("refuses before a code has been issued", async () => {
+    // Nothing to override on an order that has not reached the delivery leg; allowing
+    // it would let an owner pre-authorise every future handover.
+    const { order, ownerToken } = await seedOnDeliveryLeg();
+
+    const res = await override(String(order._id), ownerToken, { reason: REASON });
+    expect(res.status).toBe(409);
   });
 });

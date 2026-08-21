@@ -70,9 +70,16 @@ export function verifyDeliveryOtp(
   supplied: string | undefined,
   now = new Date()
 ): VerifyResult {
-  if (!supplied) return { ok: false, reason: "missing" };
+  if (!supplied) {
+    // An owner override is the escape hatch for a customer who cannot supply a code
+    // (phone off, neighbour took the laundry). It has to satisfy the gate on its own,
+    // or the override does nothing and the rider is still stuck holding the goods.
+    if (state?.overriddenBy) return { ok: true, state };
+    return { ok: false, reason: "missing" };
+  }
   if (!state?.hash) return { ok: false, reason: "not_issued" };
   if (state.verifiedAt) return { ok: true, state };
+  if (state.overriddenBy) return { ok: true, state };
   if (state.attempts >= DELIVERY_OTP_MAX_ATTEMPTS) {
     return { ok: false, reason: "locked", state };
   }

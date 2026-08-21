@@ -3,6 +3,7 @@ import api from "../api/axios";
 import { Button, Card, StatusBadge, NavigationMap } from "@laundrygo/ui";
 import { OrderStatus } from "@laundrygo/shared";
 import { getLeg, getLegDestination, getLegDestinationLabel } from "../lib/leg";
+import { useServerConfig } from "../hooks/useServerConfig";
 import ProofCapture from "../components/ProofCapture";
 
 interface ActiveJobProps {
@@ -29,10 +30,20 @@ export default function ActiveJob({
   const destination = getLegDestination(job, leg.target);
   const destinationLabel = getLegDestinationLabel(job, leg.target);
 
+  const { deliveryOtpRequired, deliveryOtpLength: otpLength } = useServerConfig();
+  // Only mandatory on the transition that actually carries the gate.
+  const otpRequired = deliveryOtpRequired && leg.offersOtp;
+
   const advance = async () => {
     if (!leg.nextStatus) return;
     if (leg.requiresProof && !proofPhoto) {
       setError("Take a photo of the handover before confirming.");
+      return;
+    }
+    // Fail here rather than at the door: the server will 403 without a code, and a
+    // local check keeps the rider from thinking the delivery went through.
+    if (otpRequired && otp.trim().length !== otpLength) {
+      setError(`Enter the ${otpLength}-digit code from the customer to confirm delivery.`);
       return;
     }
 
@@ -165,15 +176,30 @@ export default function ActiveJob({
           {leg.offersOtp && (
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
-                Handover code <span className="text-gray-400">(optional)</span>
+                Handover code{" "}
+                <span className="text-gray-400">
+                  {otpRequired ? "(required)" : "(optional)"}
+                </span>
               </label>
               <input
                 value={otp}
-                onChange={(e) => setOtp(e.target.value)}
+                onChange={(e) =>
+                  // Digits only, capped at the server's code length: a typo'd 7th
+                  // character would otherwise burn one of the five allowed attempts.
+                  setOtp(e.target.value.replace(/\D/g, "").slice(0, otpLength))
+                }
                 inputMode="numeric"
-                placeholder="Code from the customer"
+                autoComplete="one-time-code"
+                maxLength={otpLength}
+                placeholder={otpRequired ? "Ask the customer for their code" : "Code from the customer"}
                 className="w-full px-3 py-2.5 rounded-xl border border-gray-300 tracking-[0.3em] text-center font-mono"
               />
+              {otpRequired && (
+                <p className="mt-1 text-xs text-gray-500">
+                  The customer received this by SMS. If they can't provide it, the shop
+                  can authorise the handover.
+                </p>
+              )}
             </div>
           )}
 

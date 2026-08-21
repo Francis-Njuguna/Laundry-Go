@@ -213,3 +213,41 @@ describe("isDeliveryOtpSatisfied", () => {
     ).toBe(true);
   });
 });
+
+describe("verifyDeliveryOtp honours an owner override", () => {
+  // isDeliveryOtpSatisfied already knew about overrides, but verifyDeliveryOtp — the
+  // function the delivery route actually calls — did not, so an authorised handover was
+  // still refused at the door. That made the escape hatch decorative.
+  it("passes with no code supplied at all, the realistic case", () => {
+    const overridden = overrideDeliveryOtp(
+      issueDeliveryOtp().state,
+      "owner-user-id",
+      "Customer phone unreachable, neighbour signed for it"
+    );
+    expect(verifyDeliveryOtp(overridden, undefined).ok).toBe(true);
+  });
+
+  it("passes even after the attempt limit is spent", () => {
+    // A rider who burned all attempts on a wrong code is precisely who needs the
+    // owner to step in; a lockout outranking the override would strand them.
+    let state = issueDeliveryOtp().state;
+    for (let i = 0; i < DELIVERY_OTP_MAX_ATTEMPTS; i++) {
+      const r = verifyDeliveryOtp(state, "000000");
+      if (r.state) state = r.state;
+    }
+    expect(verifyDeliveryOtp(state, "000000").ok).toBe(false);
+
+    const overridden = overrideDeliveryOtp(state, "owner-user-id", "Attempts exhausted at door");
+    expect(verifyDeliveryOtp(overridden, undefined).ok).toBe(true);
+  });
+
+  it("passes on an expired code", () => {
+    const issuedAt = new Date("2026-01-01T10:00:00Z");
+    const { state } = issueDeliveryOtp(issuedAt);
+    const wellPastExpiry = new Date(issuedAt.getTime() + 10 * 60 * 60 * 1000);
+    expect(verifyDeliveryOtp(state, "000000", wellPastExpiry).ok).toBe(false);
+
+    const overridden = overrideDeliveryOtp(state, "owner-user-id", "Code expired in traffic");
+    expect(verifyDeliveryOtp(overridden, undefined, wellPastExpiry).ok).toBe(true);
+  });
+});

@@ -24,7 +24,7 @@ import { Order } from "./models/Order";
 import { Rider } from "./models/Rider";
 import { Payment } from "./models/Payment";
 import { Review } from "./models/Review";
-import { OrderStatus, isTerminalStatus } from "@laundrygo/shared";
+import { OrderStatus, isTerminalStatus, DELIVERY_OTP_LENGTH } from "@laundrygo/shared";
 import { assertMaySettlePayment, assertOrderParticipant } from "./services/orderAccess";
 
 const app = express();
@@ -164,6 +164,28 @@ adminRouter.get("/orders", authenticate, authorize("admin"), async (_req: Reques
 app.use("/api/admin", adminRouter);
 
 app.get("/health", (_req, res) => res.json({ status: "ok" }));
+
+/**
+ * Public client configuration.
+ *
+ * The rider app needs to know whether the delivery OTP is enforced: with the gate on,
+ * the handover code is mandatory and the UI must say so and refuse to submit without
+ * one; with it off, the field is optional. Hardcoding either answer in the client puts
+ * it out of step with the server the moment the flag moves.
+ *
+ * Unauthenticated on purpose — it exposes no secrets, only whether a rule is active,
+ * and the rider app reads it before any login-gated screen.
+ */
+app.get("/api/config", (_req, res) =>
+  res.json({
+    success: true,
+    data: {
+      deliveryOtpRequired: env.DELIVERY_OTP_REQUIRED,
+      deliveryOtpLength: DELIVERY_OTP_LENGTH,
+    },
+  })
+);
+
 app.use(errorHandler);
 
 async function bootstrap() {

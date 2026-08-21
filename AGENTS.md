@@ -80,6 +80,26 @@ Root scripts: `dev:backend`, `dev:customer`, `dev:owner`, `dev:rider`, `seed`,
    - Orders created before the ledger have **no `pricing` subdocument** — it is
      optional, so read it defensively (`order.pricing?.riderPayout ?? 100`).
 
+8. **The delivery OTP is a secret; treat it like one.** Policy constants live in
+   `packages/shared/src/deliveryOtp.ts`, the server logic in
+   `backend/src/services/deliveryOtp.ts`. Three rules, each one already broken once
+   and caught by a test:
+   - **Only the hash is ever stored.** The plaintext exists just long enough to be
+     sent. `order.deliveryOtp` is `select: false`, so a route that needs it must ask
+     with `.select("+deliveryOtp")`.
+   - **It must never leave the server.** A schema-level `toJSON`/`toObject` transform
+     on `Order` strips the field, because the route that verifies a code holds a
+     document containing the hash and passing that to `res.json()` leaked it to the
+     rider app — the very party the gate constrains. Don't bypass the transform
+     (`.lean()` does; that's why tests use it and handlers must not).
+   - **It must never be logged.** `sendSms`/`sendPush` take a `sensitive` flag that
+     replaces the body with `[redacted]`; the unconfigured-provider fallback logs the
+     whole message otherwise, which printed every code in plaintext.
+   Enforcement is gated on `env.DELIVERY_OTP_REQUIRED`, **default false** while SMS is
+   a `console.log` stub — a failed check is logged but not enforced when it is off. A
+   wrong attempt is always persisted either way, so the audit trail and the lockout
+   counter stay honest.
+
 ## Order lifecycle (the spine of the app)
 
 `Requested → Accepted → RiderAssigned → PickupEnRoute → ArrivedPickup → PickedUp

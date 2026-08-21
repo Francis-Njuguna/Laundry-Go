@@ -28,33 +28,52 @@ const CUSTOMER_NOTIFY_STATUSES: OrderStatus[] = [
 export interface SmsPayload {
   to: string;
   body: string;
+  /**
+   * Marks the body as secret, so it is never written to a log. Set for the delivery
+   * OTP: the unconfigured-provider path below logs the whole message, which would
+   * print every delivery code in plaintext to the backend console and hand the gate
+   * to anyone with log access.
+   */
+  sensitive?: boolean;
 }
 
-export async function sendSms({ to, body }: SmsPayload): Promise<void> {
+/** Masks all but the last 4 digits, so logs stay useful without identifying anyone. */
+function maskPhone(to: string): string {
+  return to.length <= 4 ? "****" : `${to.slice(0, 4)}****${to.slice(-4)}`;
+}
+
+export async function sendSms({ to, body, sensitive }: SmsPayload): Promise<void> {
   const configured = !!process.env.TWILIO_ACCOUNT_SID && !!process.env.TWILIO_AUTH_TOKEN;
+  const logBody = sensitive ? "[redacted]" : body;
   if (!configured) {
-    console.log(`📵  [sms:skipped] → ${to}: ${body}`);
+    console.log(`📵  [sms:skipped] → ${maskPhone(to)}: ${logBody}`);
     return;
   }
 
   // Provider call intentionally left as a single seam. Swap in the Twilio or
   // Africa's Talking SDK here; failures must stay non-fatal.
   try {
-    console.log(`📨  [sms:sent] → ${to}: ${body}`);
+    console.log(`📨  [sms:sent] → ${maskPhone(to)}: ${logBody}`);
   } catch (err) {
     console.error("sms send failed", err);
   }
 }
 
-export async function sendPush(userId: string, title: string, body: string): Promise<void> {
+export async function sendPush(
+  userId: string,
+  title: string,
+  body: string,
+  sensitive = false
+): Promise<void> {
   const configured = !!process.env.FIREBASE_PROJECT_ID && !!process.env.FIREBASE_CLIENT_EMAIL;
+  const logBody = sensitive ? "[redacted]" : body;
   if (!configured) {
-    console.log(`🔕  [push:skipped] → user ${userId}: ${title} — ${body}`);
+    console.log(`🔕  [push:skipped] → user ${userId}: ${title} — ${logBody}`);
     return;
   }
 
   try {
-    console.log(`🔔  [push:sent] → user ${userId}: ${title} — ${body}`);
+    console.log(`🔔  [push:sent] → user ${userId}: ${title} — ${logBody}`);
   } catch (err) {
     console.error("push send failed", err);
   }
@@ -81,11 +100,11 @@ export async function notifyDeliveryOtp(order: any, code: string): Promise<void>
         ? order.customerId._id.toString()
         : order.customerId.toString();
 
-    await sendPush(customerId, "Your delivery code", body);
+    await sendPush(customerId, "Your delivery code", body, true);
 
     const customer = await User.findById(customerId).select("phone");
     if (customer?.phone) {
-      await sendSms({ to: customer.phone, body });
+      await sendSms({ to: customer.phone, body, sensitive: true });
     }
   } catch (err) {
     console.error("notifyDeliveryOtp failed", err);

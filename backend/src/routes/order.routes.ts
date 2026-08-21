@@ -15,6 +15,7 @@ import {
 import { env } from "../config/env";
 import { Rider } from "../models/Rider";
 import { assertOrderParticipant } from "../services/orderAccess";
+import { overrideDeliveryOtp } from "../services/deliveryOtp";
 import {
   emitOrderStatusUpdate,
   emitNewOrderToShop,
@@ -379,6 +380,85 @@ router.patch(
       void notifyOrderStatus(order, order.status);
 
       res.json({ success: true, data: order });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// ─── POST /api/orders/:id/otp-override — owner bypasses the delivery code ────
+//
+// DECISIONS.md section 14. The escape hatch for the real-world case the gate breaks:
+// the customer's phone is off, or a neighbour takes the laundry, and the rider is left
+// holding goods they cannot hand over.
+//
+// Two properties make this safe enough to exist:
+//  - it is the **shop owner**, not the rider. The party the gate constrains cannot
+//    lift it, and the owner is accountable for their own order.
+//  - a **reason is mandatory and recorded on the order**. An unlogged override would
+//    recreate exactly the hole the OTP closes.
+router.post(
+  "/:id/otp-override",
+  authenticate,
+  authorize("owner", "admin"),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { reason } = z
+        .object({
+          // Min length is deliberate: "ok" is not an audit trail. This is the record
+          // someone reads months later when a delivery is disputed.
+          reason: z.string().trim().min(10).max(500),
+        })
+        .parse(req.body);
+
+      const order = await Order.findById(req.params.id).select("+deliveryOtp");
+      if (!order) {
+        res.status(404).json({ success: false, message: "Order not found" });
+        return;
+      }
+
+      // An owner may only override on their own shop's orders. Without this any owner
+      // could clear the gate on any order in the system.
+      if (req.user!.role === "owner") {
+        const shop = await Shop.findOne({
+          _id: order.shopId,
+          ownerId: req.user!.userId,
+        }).select("_id");
+        if (!shop) {
+          res.status(403).json({ success: false, message: "Not your shop's order" });
+          return;
+        }
+      }
+
+      if (!order.deliveryOtp) {
+        res.status(409).json({
+          success: false,
+          message: "This order has no delivery code to override yet",
+        });
+        return;
+      }
+
+      if (order.deliveryOtp.verifiedAt) {
+        res.status(409).json({
+          success: false,
+          message: "This delivery code has already been used",
+        });
+        return;
+      }
+
+      // overrideDeliveryOtp is pure — it returns the new state rather than mutating,
+      // so the result has to be assigned back onto the document.
+      order.deliveryOtp = overrideDeliveryOtp(
+        order.deliveryOtp,
+        req.user!.userId,
+        reason
+      );
+      await order.save();
+
+      res.json({
+        success: true,
+        message: "Delivery code overridden. The rider may now confirm delivery.",
+      });
     } catch (err) {
       next(err);
     }

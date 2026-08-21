@@ -264,17 +264,52 @@ pages, not a new workspace, build pipeline and deploy target.
 **Manual.** Self-service signup requires KYC and document verification — a project
 in itself, and premature before there is shop demand.
 
-## 14. OTP override — DECIDED
+## 14. OTP override — DECIDED, IMPLEMENTED
 
 **Shop owner, not admin**, with an **audit-logged reason** recorded on the order.
 The owner is reachable during business hours and is accountable for their own order.
 An unlogged override would recreate the hole described in section 8.
+
+`POST /api/orders/:id/otp-override` — `authorize("owner","admin")`, `reason` required
+at 10–500 chars, owner must own the order's shop (403 otherwise), 409 if no code has
+been issued yet or it is already used. The reason and the acting user id are stored on
+`order.deliveryOtp.overriddenBy` / `.overrideReason`.
+
+One bug found while wiring it: `isDeliveryOtpSatisfied` understood overrides but
+`verifyDeliveryOtp` — the function the delivery route actually calls — did not, so an
+authorised handover was still refused at the door and the hatch was decorative. Fixed,
+with three unit tests that fail without the fix (no code supplied, attempts exhausted,
+expired code).
+
+The rider app reads `GET /api/config` for `deliveryOtpRequired`, so the handover field
+switches between "(optional)" and "(required)" with the server flag rather than
+hardcoding an answer that goes stale the moment the flag moves. Input is digits-only and
+capped at the code length, because a typo'd 7th character otherwise burned one of the
+five allowed attempts.
 
 ---
 
 ## Open questions
 
 None blocking. Next decisions will surface during implementation.
+
+## 15. Committing the delivery-OTP work — RESOLVED 2026-08-21
+
+Briefly defaulted to "leave it uncommitted" when the question went unanswered (the repo
+rule is no commits without an explicit request), then **committed on explicit
+instruction** the same day, as a single `feat:` covering the whole gate. The tree was
+green at commit time: `npm run test`, 129 passed / 9 files.
+
+The reusable point is the exposure that "don't commit" was quietly accepting:
+`apps/rider-app/src/hooks/useServerConfig.ts` was **untracked**, so a `git clean` would
+have deleted it outright, and the `verifyDeliveryOtp` override fix existed only in the
+working tree. Declining to commit is the right default for *authority* but the riskier
+one for *durability* — worth naming out loud next time rather than treating "leave it"
+as free.
+
+Note for reviewers: `ActiveJob.tsx` and `useServerConfig.ts` carry **no test coverage**
+— the root suite is node-env only, with no jsdom/RTL — so `tsc --noEmit` is the only
+automated check on the rider UI half of this change.
 
 ## Dependency vulnerabilities — DEFERRED (verified, not assumed)
 
@@ -318,7 +353,18 @@ are covered by tests; the rest are still open.
    collects a code and sends `proofOtp`;
    `backend/src/routes/rider.routes.ts:105` parses it into a variable and never
    reads it again. No OTP is generated, stored or verified — a rider can mark any
-   assigned order Delivered without one. **Still open — this is the next priority.**
+   assigned order Delivered without one. **FIXED (backend) 2026-08-20** — the code
+   is now generated at `DeliveryEnRoute`, SHA-256 hashed onto the order
+   (`select: false`), verified constant-time server-side, and bounded to 5 attempts.
+   Two leaks were found and closed by tests while building it: the hash was being
+   returned in the rider's API response (now stripped by a schema-level
+   `toJSON`/`toObject` transform) and every code was printed in plaintext by the
+   unconfigured-SMS console fallback (now `sensitive: true` → `[redacted]`, with
+   masked phone numbers).
+   **Enforcement is behind `DELIVERY_OTP_REQUIRED`, default `false`**, because SMS is
+   still a `console.log` seam — turning it on before a real provider is wired up
+   would make every delivery unmarkable. Flipping that flag is the remaining work,
+   plus the rider-app UI and the owner override endpoint (§14).
 3. **Proof photos are base64 data URLs stored inline on the order document**
    (`apps/rider-app/src/lib/image.ts`). Its own comment concedes a real deployment
    needs object storage. Mongo's 16MB document cap is the ceiling. **Still open.**
